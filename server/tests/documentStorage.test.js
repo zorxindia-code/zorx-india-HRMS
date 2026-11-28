@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import request from 'supertest';
+import mongoose from 'mongoose';
 import { jest } from '@jest/globals';
 import { startTestDb, stopTestDb, clearTestDb } from './testDb.js';
 import { createApp } from '../src/app.js';
@@ -7,49 +8,19 @@ import { User } from '../src/models/User.js';
 import { Employee } from '../src/models/Employee.js';
 import { ProfileDocument } from '../src/models/ProfileDocument.js';
 import { ROLES } from '../src/utils/constants.js';
-import { UPLOADS_DIR, MAX_DOCUMENT_BYTES, setBlobApiForTests } from '../src/services/fileStorageService.js';
+import { UPLOADS_DIR, MAX_DOCUMENT_BYTES, documentBucket, deleteStoredDocument, safeOriginalName } from '../src/services/fileStorageService.js';
 import { invalidatePrincipalCache } from '../src/services/principalCache.js';
 
-// Employee documents and payslips in a PRIVATE Vercel Blob store (an in-memory
-// fake of @vercel/blob that refuses anything but private access), plus the disk
-// store Render keeps using, and the authorization in front of both.
+// Employee documents and payslips in MongoDB GridFS (bucket "documents"), on an
+// isolated in-memory database; plus the legacy disk records Render can still serve.
 
 const app = createApp();
 const PASSWORD = 'Test@12345';
 const CLIENT = { 'X-ZORX-Client': 'session', 'X-ZORX-CSRF': '1' };
-const PDF = Buffer.from('%PDF-1.4\n% employee document\n');
-const PDF_B = Buffer.from('%PDF-1.4\n% replacement payslip\n');
+const PDF = Buffer.from('%PDF-1.4\n% employee document\n%%EOF');
+const PDF_B = Buffer.from('%PDF-1.4\n% replacement payslip\n%%EOF');
+const pdfOf = (n, fill = 0x20) => Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(n - 9, fill)]);
 const bearer = (t) => ({ Authorization: `Bearer ${t}` });
-
-function fakeBlob() {
-  const files = new Map();
-  const calls = { put: [], get: [], del: [] };
-  const mustBePrivate = (opts) => {
-    if (opts?.access !== 'private') throw new Error(`blob access must be private, got ${opts?.access}`);
-  };
-  return {
-    files,
-    calls,
-    async put(pathname, body, opts) {
-      mustBePrivate(opts);
-      if (files.has(pathname) && !opts.allowOverwrite) throw new Error('blob already exists');
-      calls.put.push({ pathname, opts });
-      files.set(pathname, { bytes: Buffer.from(body), contentType: opts.contentType });
-      return { pathname, url: `https://store.private.blob.vercel-storage.com/${pathname}` };
-    },
-    async get(pathname, opts) {
-      mustBePrivate(opts);
-      calls.get.push(pathname);
-      const f = files.get(pathname);
-      if (!f) return null;
-      return { statusCode: 200, stream: new Blob([f.bytes]).stream(), headers: new Headers({ 'content-type': f.contentType }), blob: { pathname } };
-    },
-    async del(pathname) {
-      calls.del.push(pathname);
-      files.delete(pathname);
-    },
-  };
-}
 
 async function account(email, role = ROLES.EMPLOYEE) {
   const user = await User.create({ email, passwordHash: await User.hashPassword(PASSWORD), role });
@@ -69,7 +40,6 @@ const uploadPayslip = (token, employeeId, file = PDF, { replace = false, period 
   return r.attach('file', file, { filename: 'payslip.pdf', contentType: 'application/pdf' });
 };
 
-/** Downloads as raw bytes. */
 const download = (token, id) =>
   request(app)
     .get(`/api/documents/${id}/download`)
@@ -81,44 +51,47 @@ const download = (token, id) =>
       res.on('end', () => cb(null, Buffer.concat(chunks)));
     });
 
-let blob;
+const gridFiles = () => mongoose.connection.db.collection('documents.files').countDocuments({});
+const gridChunks = () => mongoose.connection.db.collection('documents.chunks').countDocuments({});
 let diskBefore;
 const newDiskFiles = () => fs.readdirSync(UPLOADS_DIR).filter((f) => !diskBefore.has(f));
 
-beforeAll(startTestDb);
-afterAll(async () => {
-  setBlobApiForTests(null);
-  await stopTestDb();
+beforeAll(async () => {
+  await startTestDb();
+  await ProfileDocument.init(); // unique payslip index in place before the race tests
 });
+afterAll(stopTestDb);
 beforeEach(async () => {
   await clearTestDb();
+  // GridFS collections are not Mongoose models, so clearTestDb does not empty them.
+  await mongoose.connection.db.collection('documents.files').deleteMany({});
+  await mongoose.connection.db.collection('documents.chunks').deleteMany({});
   invalidatePrincipalCache();
-  blob = fakeBlob();
-  setBlobApiForTests(blob);
-  process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_fake_for_tests';
-  diskBefore = new Set(fs.existsSync(UPLOADS_DIR) ? fs.readdirSync(UPLOADS_DIR) : []);
+  diskBefore = new Set(fs.readdirSync(UPLOADS_DIR));
 });
 afterEach(() => {
-  process.env.BLOB_READ_WRITE_TOKEN = '';
   delete process.env.VERCEL;
-  for (const f of fs.existsSync(UPLOADS_DIR) ? newDiskFiles() : []) fs.unlinkSync(`${UPLOADS_DIR}/${f}`);
+  jest.restoreAllMocks();
+  for (const f of newDiskFiles()) fs.unlinkSync(`${UPLOADS_DIR}/${f}`);
 });
 
-describe('private Blob storage', () => {
-  test('an upload is written to the PRIVATE store under a random name, never to disk', async () => {
+describe('GridFS storage', () => {
+  test('an upload is stored in GridFS under a random name, with a safe display name, never on disk', async () => {
     const staff = await account('staff@zorx.test');
-    const res = await uploadDoc(staff.token, PDF, '../../etc/passwd.pdf');
+    const res = await uploadDoc(staff.token, PDF, '../../etc/pass"wd.pdf');
     expect(res.status).toBe(201);
-    expect(blob.calls.put).toHaveLength(1);
-    const { pathname, opts } = blob.calls.put[0];
-    expect(opts).toMatchObject({ access: 'private', contentType: 'application/pdf', addRandomSuffix: false, allowOverwrite: false });
-    expect(pathname).toMatch(/^hrms\/documents\/[0-9a-f-]{36}\.pdf$/); // not derived from the client's file name
     const doc = await ProfileDocument.findById(res.body.data._id).lean();
-    expect(doc).toMatchObject({ storage: 'blob', storedFileName: pathname, originalFileName: 'passwd.pdf' });
+    expect(doc.storage).toBe('gridfs');
+    expect(mongoose.isValidObjectId(doc.storedFileName)).toBe(true);
+    expect(doc.originalFileName).toBe('passwd.pdf');
+    const [file] = await mongoose.connection.db.collection('documents.files').find({}).toArray();
+    expect(String(file._id)).toBe(doc.storedFileName);
+    expect(file.filename).toMatch(/^[0-9a-f-]{36}\.pdf$/); // not derived from the client's name
+    expect(file.metadata).toEqual({ contentType: 'application/pdf', sizeBytes: PDF.length });
     expect(newDiskFiles()).toEqual([]);
   });
 
-  test('the owner and back office can download the exact bytes; others cannot, and the store is not even read for them', async () => {
+  test('owner and HR download the exact bytes; another employee, anonymous and forged tokens are refused before GridFS is read', async () => {
     const owner = await account('owner@zorx.test');
     const other = await account('other@zorx.test');
     const hr = await account('hr@zorx.test', ROLES.ADMIN);
@@ -132,73 +105,111 @@ describe('private Blob storage', () => {
     expect(Buffer.compare(mine.body, PDF)).toBe(0);
     expect(Buffer.compare((await download(hr.token, id)).body, PDF)).toBe(0);
 
-    const reads = blob.calls.get.length;
+    const opened = jest.spyOn(mongoose.mongo.GridFSBucket.prototype, 'openDownloadStream');
     expect((await download(other.token, id)).status).toBe(403);
     expect((await download(null, id)).status).toBe(401);
     expect((await download('forged.token.x', id)).status).toBe(401);
-    expect(blob.calls.get.length).toBe(reads); // authorization happens before the file is opened
+    expect(opened).not.toHaveBeenCalled();
   });
 
-  test('a file missing from the store gives 404, not a broken response', async () => {
+  test("an employee cannot reach another employee's payslip by id either", async () => {
+    const hr = await account('hr@zorx.test', ROLES.ADMIN);
+    const a = await account('a@zorx.test');
+    const b = await account('b@zorx.test');
+    const slip = await uploadPayslip(hr.token, a.employee._id);
+    expect((await download(b.token, slip.body.data._id)).status).toBe(403);
+    expect((await download(a.token, slip.body.data._id)).status).toBe(200);
+  });
+
+  test('a record whose GridFS file is gone answers 404', async () => {
     const owner = await account('owner@zorx.test');
     const { body } = await uploadDoc(owner.token);
-    blob.files.clear();
-    const res = await download(owner.token, body.data._id);
-    expect(res.status).toBe(404);
+    await deleteStoredDocument(await ProfileDocument.findById(body.data._id).lean());
+    expect(await gridFiles()).toBe(0);
+    expect(await gridChunks()).toBe(0);
+    expect((await download(owner.token, body.data._id)).status).toBe(404);
+    await expect(deleteStoredDocument(await ProfileDocument.findById(body.data._id).lean())).resolves.toBeUndefined(); // already gone: fine
   });
 
-  test('payslip replacement deletes the old file; a refused duplicate leaves no orphan; storage details never reach clients', async () => {
+  test('payslip replacement: the new file is saved before the old one is deleted; a refused duplicate leaves no orphan', async () => {
     const hr = await account('hr@zorx.test', ROLES.ADMIN);
     const emp = await account('emp@zorx.test');
     const first = await uploadPayslip(hr.token, emp.employee._id);
     expect(first.status).toBe(201);
     expect(first.body.data.storedFileName).toBeUndefined();
     expect(first.body.data.storage).toBeUndefined();
-    const oldPath = blob.calls.put[0].pathname;
+    const oldFileId = (await ProfileDocument.findById(first.body.data._id).lean()).storedFileName;
 
-    const dup = await uploadPayslip(hr.token, emp.employee._id, PDF_B);
-    expect(dup.status).toBe(409);
-    expect(blob.files.size).toBe(1); // the refused upload's file was removed again
-    expect(blob.files.has(oldPath)).toBe(true);
+    expect((await uploadPayslip(hr.token, emp.employee._id, PDF_B)).status).toBe(409);
+    expect(await gridFiles()).toBe(1);
+
+    const events = [];
+    const realUpload = mongoose.mongo.GridFSBucket.prototype.openUploadStream;
+    const realDelete = mongoose.mongo.GridFSBucket.prototype.delete;
+    jest.spyOn(mongoose.mongo.GridFSBucket.prototype, 'openUploadStream').mockImplementation(function (...args) {
+      events.push('store-new');
+      return realUpload.apply(this, args);
+    });
+    jest.spyOn(mongoose.mongo.GridFSBucket.prototype, 'delete').mockImplementation(function (...args) {
+      events.push(`delete:${String(args[0])}`);
+      return realDelete.apply(this, args);
+    });
 
     const replaced = await uploadPayslip(hr.token, emp.employee._id, PDF_B, { replace: true });
     expect(replaced.status).toBe(200);
-    expect(blob.calls.del).toContain(oldPath);
-    expect(blob.files.size).toBe(1);
+    expect(events).toEqual(['store-new', `delete:${oldFileId}`]);
+    expect(await gridFiles()).toBe(1);
     expect(Buffer.compare((await download(emp.token, first.body.data._id)).body, PDF_B)).toBe(0);
-
-    const list = await request(app).get('/api/documents/payslips/me').set(bearer(emp.token));
-    expect(list.body.data.every((p) => p.storedFileName === undefined && p.storage === undefined)).toBe(true);
-    // Another employee can never read it.
-    const stranger = await account('stranger@zorx.test');
-    expect((await download(stranger.token, first.body.data._id)).status).toBe(403);
   });
 
-  test('invalid uploads never reach the store', async () => {
-    const staff = await account('staff@zorx.test');
-    const bad = await request(app).post('/api/documents').set(bearer(staff.token)).field('documentType', 'NOT_A_TYPE').attach('file', PDF, { filename: 'x.pdf', contentType: 'application/pdf' });
-    expect(bad.status).toBe(400);
-    const exe = await uploadDoc(staff.token, Buffer.from('MZ'), 'x.exe', 'application/x-msdownload');
-    expect(exe.status).toBe(400);
-    expect(blob.calls.put).toHaveLength(0);
+  test('if storing the replacement fails, the existing payslip and its file stay exactly as they were', async () => {
+    const hr = await account('hr@zorx.test', ROLES.ADMIN);
+    const emp = await account('emp@zorx.test');
+    const first = await uploadPayslip(hr.token, emp.employee._id);
+    const before = await ProfileDocument.findById(first.body.data._id).lean();
+    const realUpload = mongoose.mongo.GridFSBucket.prototype.openUploadStream;
+    jest.spyOn(mongoose.mongo.GridFSBucket.prototype, 'openUploadStream').mockImplementation(function (...args) {
+      const stream = realUpload.apply(this, args);
+      stream.end = () => process.nextTick(() => stream.emit('error', new Error('disk quota exceeded')));
+      return stream;
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await uploadPayslip(hr.token, emp.employee._id, PDF_B, { replace: true });
+    expect(res.status).toBe(500);
+    jest.restoreAllMocks();
+    expect(await ProfileDocument.findById(first.body.data._id).lean()).toMatchObject({ storedFileName: before.storedFileName });
+    expect(await gridFiles()).toBe(1);
+    expect(Buffer.compare((await download(emp.token, first.body.data._id)).body, PDF)).toBe(0);
   });
 
-  test('on Vercel with a Blob store configured, uploads are accepted (no longer refused)', async () => {
-    process.env.VERCEL = '1';
+  test('a failed GridFS write removes its partial chunks', async () => {
     const staff = await account('staff@zorx.test');
-    expect((await uploadDoc(staff.token)).status).toBe(201);
+    const realUpload = mongoose.mongo.GridFSBucket.prototype.openUploadStream;
+    jest.spyOn(mongoose.mongo.GridFSBucket.prototype, 'openUploadStream').mockImplementation(function (...args) {
+      const stream = realUpload.apply(this, args);
+      const realWrite = stream.write.bind(stream);
+      stream.end = (buf) => {
+        realWrite(buf.subarray(0, 10), () => stream.emit('error', new Error('connection reset')));
+      };
+      return stream;
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await uploadDoc(staff.token, pdfOf(600 * 1024))).status).toBe(500);
+    jest.restoreAllMocks();
+    expect(await gridChunks()).toBe(0);
+    expect(await gridFiles()).toBe(0);
+    expect(await ProfileDocument.countDocuments({})).toBe(0);
   });
 });
 
-describe('file size limits (4 MB through a Vercel Function)', () => {
+describe('validation', () => {
   test('exactly 4 MB is accepted; one byte more is refused with a clear message and nothing stored', async () => {
     const staff = await account('staff@zorx.test');
-    const exact = Buffer.alloc(MAX_DOCUMENT_BYTES, 0x20);
-    expect((await uploadDoc(staff.token, exact)).status).toBe(201);
-    const over = await uploadDoc(staff.token, Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 0x20));
+    expect((await uploadDoc(staff.token, pdfOf(MAX_DOCUMENT_BYTES))).status).toBe(201);
+    const over = await uploadDoc(staff.token, pdfOf(MAX_DOCUMENT_BYTES + 1));
     expect(over.status).toBe(400);
     expect(over.body.message).toBe('File size exceeds the allowed limit of 4MB.');
-    expect(blob.calls.put).toHaveLength(1);
+    expect(await gridFiles()).toBe(1);
   });
 
   test('a maximum-size upload, multipart framing included, stays under the 4.5 MB request limit', async () => {
@@ -206,65 +217,113 @@ describe('file size limits (4 MB through a Vercel Function)', () => {
     form.append('employeeId', '6aabbaa30b288c0fd12d653e');
     form.append('period', '2026-10');
     form.append('replace', 'true');
-    form.append('file', new Blob([Buffer.alloc(MAX_DOCUMENT_BYTES)], { type: 'application/pdf' }), 'a-long-payslip-file-name-for-october-2026.pdf');
+    form.append('file', new Blob([pdfOf(MAX_DOCUMENT_BYTES)], { type: 'application/pdf' }), 'a-long-payslip-file-name-for-october-2026.pdf');
     const body = await new Response(form).arrayBuffer();
     expect(body.byteLength).toBeLessThan(4_500_000);
-    expect(body.byteLength - MAX_DOCUMENT_BYTES).toBeLessThan(2_000); // framing overhead
+    expect(body.byteLength - MAX_DOCUMENT_BYTES).toBeLessThan(2_000);
+    expect(MAX_DOCUMENT_BYTES).toBeLessThan(4_500_000); // largest download is also below the 4.5 MB response limit
   });
 
-  test('downloads stay below the 4.5 MB response limit (largest file is 4 MB, and it is streamed)', () => {
-    expect(MAX_DOCUMENT_BYTES).toBeLessThan(4_500_000);
+  test('wrong types, disguised content and bad document types never reach GridFS', async () => {
+    const staff = await account('staff@zorx.test');
+    expect((await uploadDoc(staff.token, Buffer.from('MZ\x90\x00'), 'x.exe', 'application/x-msdownload')).status).toBe(400);
+    const disguised = await uploadDoc(staff.token, Buffer.from('MZ\x90\x00 not really a pdf'), 'invoice.pdf', 'application/pdf');
+    expect(disguised.status).toBe(400);
+    expect(disguised.body.message).toMatch(/content does not match/);
+    const html = await uploadDoc(staff.token, Buffer.from('<html><script>alert(1)</script>'), 'photo.png', 'image/png');
+    expect(html.status).toBe(400);
+    const badType = await request(app).post('/api/documents').set(bearer(staff.token)).field('documentType', 'NOT_A_TYPE').attach('file', PDF, { filename: 'x.pdf', contentType: 'application/pdf' });
+    expect(badType.status).toBe(400);
+    expect(await gridFiles()).toBe(0);
+  });
+
+  test('display names are cleaned: no paths, control characters or quotes; long names keep their extension', () => {
+    expect(safeOriginalName('../../etc/passwd.pdf')).toBe('passwd.pdf');
+    expect(safeOriginalName('C:\\Users\\me\\scan.pdf')).toBe('scan.pdf');
+    expect(safeOriginalName('a\u0000b\r\n"c".pdf')).toBe('abc.pdf');
+    expect(safeOriginalName('')).toBe('document');
+    const long = safeOriginalName(`${'x'.repeat(300)}.pdf`);
+    expect(long).toHaveLength(150);
+    expect(long.endsWith('.pdf')).toBe(true);
   });
 });
 
-describe('Render compatibility (rollback)', () => {
-  test('without a Blob store, Render stores and serves files on disk exactly as before', async () => {
-    process.env.BLOB_READ_WRITE_TOKEN = '';
+describe('concurrency', () => {
+  test('8 simultaneous uploads: 8 records, 8 files, each downloadable with its own bytes', async () => {
     const staff = await account('staff@zorx.test');
-    const res = await uploadDoc(staff.token);
-    expect(res.status).toBe(201);
-    expect(blob.calls.put).toHaveLength(0);
-    expect(newDiskFiles()).toHaveLength(1);
-    const doc = await ProfileDocument.findById(res.body.data._id).lean();
-    expect(doc.storage).toBe('disk');
-    expect(Buffer.compare((await download(staff.token, doc._id)).body, PDF)).toBe(0);
+    const files = Array.from({ length: 8 }, (_, i) => Buffer.from(`%PDF-1.4\n% file ${i}\n%%EOF`));
+    const results = await Promise.all(files.map((f, i) => uploadDoc(staff.token, f, `f${i}.pdf`)));
+    expect(results.every((r) => r.status === 201)).toBe(true);
+    expect(await gridFiles()).toBe(8);
+    for (const [i, r] of results.entries()) expect(Buffer.compare((await download(staff.token, r.body.data._id)).body, files[i])).toBe(0);
   });
 
-  test('a record from before this change (no storage field) is read from disk', async () => {
-    process.env.BLOB_READ_WRITE_TOKEN = '';
+  test('two first uploads for the same employee and month: one payslip, one file, the other refused', async () => {
+    const hr = await account('hr@zorx.test', ROLES.ADMIN);
+    const emp = await account('emp@zorx.test');
+    const results = await Promise.all([uploadPayslip(hr.token, emp.employee._id, PDF), uploadPayslip(hr.token, emp.employee._id, PDF_B), uploadPayslip(hr.token, emp.employee._id, PDF)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(await ProfileDocument.countDocuments({ documentType: 'PAYSLIP' })).toBe(1);
+    expect(await gridFiles()).toBe(1);
+  });
+
+  test('simultaneous replacements never leave an orphaned or a missing file', async () => {
+    const hr = await account('hr@zorx.test', ROLES.ADMIN);
+    const emp = await account('emp@zorx.test');
+    const first = await uploadPayslip(hr.token, emp.employee._id);
+    const versions = Array.from({ length: 4 }, (_, i) => Buffer.from(`%PDF-1.4\n% version ${i}\n%%EOF`));
+    const results = await Promise.all(versions.map((v) => uploadPayslip(hr.token, emp.employee._id, v, { replace: true })));
+    expect(results.every((r) => r.status === 200 || r.status === 409)).toBe(true);
+    expect(results.some((r) => r.status === 200)).toBe(true);
+    expect(await ProfileDocument.countDocuments({ documentType: 'PAYSLIP' })).toBe(1);
+    expect(await gridFiles()).toBe(1); // exactly the file the record points at
+    const served = (await download(emp.token, first.body.data._id)).body;
+    expect(versions.some((v) => Buffer.compare(v, served) === 0)).toBe(true);
+  });
+});
+
+describe('connection reuse', () => {
+  test('uploads and downloads reuse the app connection pool and one bucket object', async () => {
     const staff = await account('staff@zorx.test');
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    const connectionsBefore = mongoose.connections.length;
+    const created = [];
+    const client = mongoose.connection.getClient();
+    const onCreated = (e) => created.push(e);
+    client.on('connectionCreated', onCreated);
+    try {
+      const bucket = documentBucket();
+      for (let i = 0; i < 6; i += 1) {
+        const { body } = await uploadDoc(staff.token);
+        await download(staff.token, body.data._id);
+      }
+      expect(documentBucket()).toBe(bucket);
+      expect(mongoose.connections.length).toBe(connectionsBefore); // no extra mongoose connection
+      expect(created.length).toBeLessThanOrEqual(2); // pooled sockets reused, not one per file
+    } finally {
+      client.off('connectionCreated', onCreated);
+    }
+  });
+});
+
+describe('Vercel and Render compatibility', () => {
+  test('on Vercel uploads go to GridFS (no disk at all) and are readable when served by Render', async () => {
+    const staff = await account('staff@zorx.test');
+    process.env.VERCEL = '1';
+    const { body, status } = await uploadDoc(staff.token);
+    expect(status).toBe(201);
+    expect(newDiskFiles()).toEqual([]);
+    delete process.env.VERCEL; // "Render", same database
+    expect(Buffer.compare((await download(staff.token, body.data._id)).body, PDF)).toBe(0);
+  });
+
+  test('a record from before GridFS (no storage field) is still served from disk on Render', async () => {
+    const staff = await account('staff@zorx.test');
     fs.writeFileSync(`${UPLOADS_DIR}/legacy-file.pdf`, PDF);
     const legacy = await ProfileDocument.create({ employeeId: staff.employee._id, uploadedBy: staff.user._id, documentType: 'ID_PROOF', originalFileName: 'old.pdf', storedFileName: 'legacy-file.pdf', mimeType: 'application/pdf', sizeBytes: PDF.length });
     expect(legacy.toObject().storage).toBeUndefined();
     expect(Buffer.compare((await download(staff.token, legacy._id)).body, PDF)).toBe(0);
-  });
-
-  test('Render with the Blob token reads files uploaded on Vercel; without it, a clear 503 (not a misleading 404)', async () => {
-    const staff = await account('staff@zorx.test');
-    process.env.VERCEL = '1';
-    const { body } = await uploadDoc(staff.token);
-    delete process.env.VERCEL; // now "Render"
-    expect(Buffer.compare((await download(staff.token, body.data._id)).body, PDF)).toBe(0);
-    process.env.BLOB_READ_WRITE_TOKEN = '';
-    const res = await download(staff.token, body.data._id);
-    expect(res.status).toBe(503);
-    expect(JSON.parse(res.body.toString()).code).toBe('DOCUMENT_STORAGE_UNAVAILABLE');
-  });
-
-  test('a store failure while deleting a replaced file never fails the request', async () => {
-    const hr = await account('hr@zorx.test', ROLES.ADMIN);
-    const emp = await account('emp@zorx.test');
-    await uploadPayslip(hr.token, emp.employee._id);
-    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
-    blob.del = async () => {
-      throw new Error('store temporarily unavailable');
-    };
-    try {
-      expect((await uploadPayslip(hr.token, emp.employee._id, PDF_B, { replace: true })).status).toBe(200);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('could not delete a stored file'));
-    } finally {
-      error.mockRestore();
-    }
+    // A legacy name can never point outside the uploads directory.
+    const sneaky = await ProfileDocument.create({ employeeId: staff.employee._id, uploadedBy: staff.user._id, documentType: 'ID_PROOF', originalFileName: 'x.pdf', storedFileName: '../../package.json', mimeType: 'application/pdf', sizeBytes: 1 });
+    expect((await download(staff.token, sneaky._id)).status).toBe(404);
   });
 });

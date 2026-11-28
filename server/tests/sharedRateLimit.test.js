@@ -86,17 +86,37 @@ describe('shared limit across instances', () => {
     expect((await request(instance()).post('/login').set(from)).status).toBe(429);
   });
 
-  test('if the counter cannot be written, the request is let through (the endpoint itself still needs the database)', async () => {
+  test('FAIL CLOSED: if the counter cannot be written, the attempt is refused (503) and the handler never runs', async () => {
     const app = express();
-    const store = new MongoRateLimitStore({ prefix: 'login' });
-    store.increment = async () => {
-      throw new mongoose.Error('database unavailable');
-    };
+    const limited = sharedLimiterOptions('login');
+    limited.store.model = { collection: { findOneAndUpdate: async () => { throw new mongoose.Error('writes failing (reads may still work)'); } } };
+    let reachedHandler = false;
+    app.post('/login', rateLimit({ ...limited, windowMs: 60_000, limit: 5 }), (req, res) => {
+      reachedHandler = true;
+      res.json({ ok: true });
+    });
+    app.use((err, req, res, next) => res.status(err.statusCode || 500).json({ code: err.code, message: err.message })); // eslint-disable-line no-unused-vars
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      app.post('/login', rateLimit({ store, passOnStoreError: true, windowMs: 60_000, limit: 1 }), (req, res) => res.json({ ok: true }));
-      expect((await request(app).post('/login')).status).toBe(200);
+      const res = await request(app).post('/login');
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe('RATE_LIMIT_UNAVAILABLE');
+      expect(reachedHandler).toBe(false); // the password is never checked uncounted
     } finally {
+      error.mockRestore();
+    }
+  });
+
+  test('the shared store turns a MongoDB write failure into a 503 RATE_LIMIT_UNAVAILABLE error', async () => {
+    const { RateLimit: Model } = await import('../src/models/RateLimit.js');
+    const spy = jest.spyOn(Model.collection, 'findOneAndUpdate').mockRejectedValue(new Error('not primary'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const store = new MongoRateLimitStore({ prefix: 'login' });
+      store.init({ windowMs: 60_000 });
+      await expect(store.increment('ip:1.1.1.1')).rejects.toMatchObject({ statusCode: 503, code: 'RATE_LIMIT_UNAVAILABLE' });
+    } finally {
+      spy.mockRestore();
       error.mockRestore();
     }
   });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { initials, getProfileImageUrl } from '../utils/formatters.js';
+import { avatarView } from '../utils/avatar.js';
 
 const SHAPES = {
   circle: 'rounded-full',
@@ -18,11 +18,11 @@ export function Avatar({ src, firstName, lastName, size = 'w-10 h-10', shape = '
     setFailed(false);
   }, [src]);
 
-  const resolvedSrc = getProfileImageUrl(src);
-  const showImage = Boolean(resolvedSrc) && !failed;
+  const view = avatarView(src, { failed, firstName, lastName });
+  const resolvedSrc = view.type === 'image' ? view.url : '';
   const shapeClass = SHAPES[shape] || SHAPES.circle;
 
-  if (showImage) {
+  if (view.type === 'image') {
     return (
       <div className={`${size} ${shapeClass} overflow-hidden shrink-0 ${className}`}>
         <img
@@ -39,7 +39,7 @@ export function Avatar({ src, firstName, lastName, size = 'w-10 h-10', shape = '
     <div
       className={`${size} ${shapeClass} bg-brand-100 text-brand-800 flex items-center justify-center font-extrabold shrink-0 ${textSize} ${className}`}
     >
-      {initials(firstName, lastName) || 'U'}
+      {view.text}
     </div>
   );
 }

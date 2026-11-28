@@ -1,9 +1,8 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
+import mongoose from 'mongoose';
 import multer from 'multer';
 import { ApiError } from '../utils/ApiError.js';
 import { DOCUMENT_TYPE } from '../utils/constants.js';
@@ -11,29 +10,26 @@ import { isVercel } from '../config/runtime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// Render / local: server/uploads (as before). Vercel: the deployment filesystem is
-// read-only and only /tmp is writable — and /tmp belongs to one instance and is
-// gone when it stops — so it is used only for files that leave at once (profile
-// pictures on their way to Cloudinary), never as permanent storage.
-export const UPLOADS_ROOT = isVercel() ? path.join(os.tmpdir(), 'zorx-uploads') : path.join(__dirname, '..', '..', 'uploads');
+// Local disk is used only by Render / local development, and only for:
+//  - READING employee documents stored before GridFS (records without `storage`);
+//  - profile pictures in local development without Cloudinary.
+// Vercel never writes to any disk (its filesystem is read-only apart from a
+// per-instance /tmp that disappears) — every upload there is held in memory.
+export const UPLOADS_ROOT = path.join(__dirname, '..', '..', 'uploads');
 
-// Private, non-public directory — files are only ever served through the
-// authenticated download route, never via express.static or a public URL.
+// Private, non-public directory of legacy document files — only ever served
+// through the authenticated download route, never via express.static.
 export const UPLOADS_DIR = path.join(UPLOADS_ROOT, 'documents');
 
-// Profile pictures are the one upload type meant to be publicly viewable (they're
-// rendered as plain <img> tags across the app), so — unlike UPLOADS_DIR above —
-// this directory is served directly via express.static in app.js.
+// Profile pictures in local development without Cloudinary (served by express.static in app.js).
 export const PROFILE_PICTURES_DIR = path.join(UPLOADS_ROOT, 'profile-pictures');
 
-/** Creates `dir` if needed. Called when a file is about to be written, so a read-only disk can never stop the API from starting. */
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 if (!isVercel()) {
-  // Same start-up behaviour as before on Render / local; a failure here is logged, not fatal.
   for (const dir of [UPLOADS_DIR, PROFILE_PICTURES_DIR]) {
     try {
       ensureDir(dir);
@@ -43,60 +39,61 @@ if (!isVercel()) {
   }
 }
 
-const destinationIn = (dir) => (req, file, cb) => {
-  try {
-    cb(null, ensureDir(dir));
-  } catch (err) {
-    cb(err);
-  }
+// ---------------------------------------------------------------------------
+// File validation (documents, payslips, profile pictures)
+// ---------------------------------------------------------------------------
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const CONTENT_SIGNATURES = {
+  'application/pdf': (b) => b.subarray(0, 5).toString('latin1') === '%PDF-',
+  'image/png': (b) => b.subarray(0, 8).equals(PNG_SIGNATURE),
+  'image/jpeg': (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/webp': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
 };
 
+/**
+ * The declared type comes from the browser and can be anything; the first bytes
+ * cannot lie the same way. A file whose content is not the type it claims
+ * (an .exe renamed to .pdf, an HTML page posing as a PNG) is refused.
+ */
+export function assertContentMatchesType(file) {
+  const check = CONTENT_SIGNATURES[file?.mimetype];
+  if (!check || !file.buffer || !check(file.buffer)) {
+    throw ApiError.badRequest('The file content does not match its type. Please upload a genuine PDF, JPG or PNG file.');
+  }
+}
+
+/** A display name that is safe to store and to send back in Content-Disposition. */
+export function safeOriginalName(name, fallback = 'document') {
+  let clean = path.basename(String(name || '').replace(/\\/g, '/'));
+  clean = clean.replace(/[\u0000-\u001f\u007f"<>:|?*]/g, '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean === '.' || clean === '..') clean = fallback;
+  if (clean.length > 150) {
+    const ext = path.extname(clean).slice(0, 10);
+    clean = `${clean.slice(0, 150 - ext.length)}${ext}`;
+  }
+  return clean;
+}
+
 // ---------------------------------------------------------------------------
-// Employee documents and payslips: where the file itself is kept.
+// Employee documents and payslips — MongoDB GridFS, bucket "documents"
+// (collections documents.files / documents.chunks) in the app's own database.
 //
-//  'blob' — Vercel Blob, PRIVATE store (every read and write needs the store's
-//           credentials; there is no public URL). Used whenever a store is
-//           configured: BLOB_READ_WRITE_TOKEN (works on Render and Vercel), or
-//           BLOB_STORE_ID with Vercel's OIDC token (Vercel only).
-//  'disk' — server/uploads/documents, as before. Render / local only, when no
-//           Blob store is configured.
-// Each ProfileDocument records its `storage` (missing = 'disk', i.e. every
-// record created before this change), so a file is always read back from where
-// it was written — on either platform, including after a rollback to Render.
-// Files are only ever served through the authenticated download route.
+//  - Uses the app's existing connection and pool: no extra connection per file.
+//  - Private: GridFS has no URL; the bytes are only reachable through the
+//    authenticated download route, after its ownership / role check.
+//  - Same database on Vercel and Render, so either can serve every file (rollback).
+//  - A ProfileDocument records `storage`: 'gridfs', or missing = a file on disk
+//    from before GridFS, which Render / local development can still serve.
 // ---------------------------------------------------------------------------
-export const DOCUMENT_STORAGE = Object.freeze({ DISK: 'disk', BLOB: 'blob' });
-const BLOB_FOLDER = 'hrms/documents';
+export const DOCUMENT_STORAGE = Object.freeze({ DISK: 'disk', GRIDFS: 'gridfs' });
+export const GRIDFS_BUCKET = 'documents';
 
-export const isBlobConfigured = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID);
-
-/** Where a new upload goes: 'blob', 'disk', or null (Vercel without a Blob store: uploads refused). */
-export function documentUploadTarget() {
-  if (isBlobConfigured()) return DOCUMENT_STORAGE.BLOB;
-  return isVercel() ? null : DOCUMENT_STORAGE.DISK;
-}
-
-export const isDocumentStorageAvailable = () => documentUploadTarget() !== null;
-
-function storageUnavailable() {
-  const err = new ApiError(503, 'Document uploads are not available on this server yet. Please contact HR/Admin.');
-  err.code = 'DOCUMENT_STORAGE_UNAVAILABLE';
-  return err;
-}
-
-/** Route guard: refuses an upload before its body is read when there is nowhere lasting to keep it. */
-export function requireDocumentStorage(req, res, next) {
-  return isDocumentStorageAvailable() ? next() : next(storageUnavailable());
-}
-
-// The Blob SDK is loaded on first use; tests replace it with an in-memory fake.
-let blobApi = null;
-async function blobClient() {
-  if (!blobApi) blobApi = await import('@vercel/blob');
-  return blobApi;
-}
-export function setBlobApiForTests(api) {
-  blobApi = api;
+let bucketCache = null; // { db, bucket } — one bucket object per connection
+export function documentBucket() {
+  const { db } = mongoose.connection;
+  if (!db) throw new ApiError(503, 'The server is starting up. Please try again in a moment.');
+  if (!bucketCache || bucketCache.db !== db) bucketCache = { db, bucket: new mongoose.mongo.GridFSBucket(db, { bucketName: GRIDFS_BUCKET }) };
+  return bucketCache.bucket;
 }
 
 const ALLOWED_MIME_TYPES = {
@@ -122,7 +119,7 @@ function extensionFor(mimeType) {
 }
 
 // Held in memory (at most 4 MB) and written only once the request is valid —
-// a rejected upload never touches the disk or the Blob store.
+// a rejected upload is never stored anywhere.
 const memory = multer.memoryStorage();
 
 function fileFilter(req, file, cb) {
@@ -164,55 +161,60 @@ export function assertWithinSizeLimit(documentType, sizeBytes) {
 }
 
 /**
- * Keeps an uploaded file (multer memory file) permanently under a random name —
- * never derived from the client's file name. Returns the fields to store on the
- * ProfileDocument: { storage, storedFileName }.
+ * Stores a validated upload (multer memory file) in GridFS under a random name —
+ * never derived from the client's file name. Returns the ProfileDocument fields
+ * { storage, storedFileName } (storedFileName = the GridFS file id).
+ * A write that fails part-way removes its partial chunks.
  */
 export async function storeDocumentFile(file) {
-  const target = documentUploadTarget();
-  if (!target) throw storageUnavailable();
+  assertContentMatchesType(file);
+  const bucket = documentBucket();
   const name = `${crypto.randomUUID()}${extensionFor(file.mimetype)}`;
-  if (target === DOCUMENT_STORAGE.BLOB) {
-    const pathname = `${BLOB_FOLDER}/${name}`;
-    const { put } = await blobClient();
-    await put(pathname, file.buffer, { access: 'private', contentType: file.mimetype, addRandomSuffix: false, allowOverwrite: false });
-    return { storage: DOCUMENT_STORAGE.BLOB, storedFileName: pathname };
+  const upload = bucket.openUploadStream(name, { metadata: { contentType: file.mimetype, sizeBytes: file.size } });
+  try {
+    await new Promise((resolve, reject) => {
+      upload.once('finish', resolve);
+      upload.once('error', reject);
+      upload.end(file.buffer);
+    });
+  } catch (err) {
+    await bucket.delete(upload.id).catch(() => {});
+    throw err;
   }
-  await fs.promises.writeFile(path.join(ensureDir(UPLOADS_DIR), name), file.buffer, { flag: 'wx' });
-  return { storage: DOCUMENT_STORAGE.DISK, storedFileName: name };
+  return { storage: DOCUMENT_STORAGE.GRIDFS, storedFileName: String(upload.id) };
 }
 
-const storageOf = (doc) => (doc?.storage === DOCUMENT_STORAGE.BLOB ? DOCUMENT_STORAGE.BLOB : DOCUMENT_STORAGE.DISK);
+const isGridFs = (doc) => doc?.storage === DOCUMENT_STORAGE.GRIDFS;
+const gridFsId = (doc) => (mongoose.isValidObjectId(doc?.storedFileName) ? new mongoose.Types.ObjectId(String(doc.storedFileName)) : null);
 
 /**
  * A readable stream of a stored document's bytes, or null when the file no
  * longer exists. Callers must authorize the request BEFORE calling this.
  */
 export async function openStoredDocument(doc) {
-  if (storageOf(doc) === DOCUMENT_STORAGE.BLOB) {
-    // A Blob-stored file read on a server without the store's credentials (e.g.
-    // Render before BLOB_READ_WRITE_TOKEN is set there): a clear 503, not a 404.
-    if (!isBlobConfigured()) throw storageUnavailable();
-    const { get } = await blobClient();
-    const result = await get(doc.storedFileName, { access: 'private' });
-    if (!result || result.statusCode !== 200 || !result.stream) return null;
-    return Readable.fromWeb(result.stream);
+  if (isGridFs(doc)) {
+    const id = gridFsId(doc);
+    if (!id) return null;
+    const bucket = documentBucket();
+    const [found] = await bucket.find({ _id: id }, { limit: 1 }).toArray();
+    return found ? bucket.openDownloadStream(id) : null;
   }
+  // Legacy record: a file on this server's disk (Render / local only).
   const filePath = absolutePathFor(doc.storedFileName);
   if (!fs.existsSync(filePath)) return null;
   return fs.createReadStream(filePath);
 }
 
-/** Best-effort removal of a stored document's file (never throws, never blocks the response). */
+/** Removes a stored document's file. Never throws (logged instead); a file that is already gone is fine. */
 export async function deleteStoredDocument(doc) {
   if (!doc?.storedFileName) return;
-  if (storageOf(doc) === DOCUMENT_STORAGE.BLOB) {
+  if (isGridFs(doc)) {
+    const id = gridFsId(doc);
+    if (!id) return;
     try {
-      if (!isBlobConfigured()) throw new Error('Blob store not configured');
-      const { del } = await blobClient();
-      await del(doc.storedFileName);
+      await documentBucket().delete(id);
     } catch (err) {
-      console.error(`[documents] could not delete a stored file: ${err.message}`);
+      if (!/FileNotFound|not found/i.test(`${err?.code} ${err?.message}`)) console.error(`[documents] could not delete a stored file: ${err.message}`);
     }
     return;
   }
@@ -221,7 +223,7 @@ export async function deleteStoredDocument(doc) {
 
 export function absolutePathFor(storedFileName) {
   // basename: a stored name is always a plain file name; never resolve outside UPLOADS_DIR.
-  return path.join(UPLOADS_DIR, path.basename(storedFileName));
+  return path.join(UPLOADS_DIR, path.basename(String(storedFileName)));
 }
 
 export function deleteStoredFile(storedFileName) {
@@ -230,23 +232,17 @@ export function deleteStoredFile(storedFileName) {
 }
 
 // ---------------------------------------------------------------------------
-// Profile pictures (Cloudinary is the permanent store; the disk file is a
-// temporary hop — or, on Render/local without Cloudinary, the store itself).
+// Profile pictures — Cloudinary is the store (images are public by design: they
+// are shown as <img> across the app). Held in memory; only local development
+// without Cloudinary writes them to disk.
 // ---------------------------------------------------------------------------
-const PROFILE_PICTURE_MIME_TYPES = {
+export const PROFILE_PICTURE_MIME_TYPES = {
   'image/jpeg': '.jpg',
   'image/png': '.png',
   'image/webp': '.webp',
 };
 
 const MAX_PROFILE_PICTURE_BYTES = 2 * 1024 * 1024; // 2MB, matches the existing PROFILE_PHOTO document-type limit
-
-const profilePictureStorage = multer.diskStorage({
-  destination: destinationIn(PROFILE_PICTURES_DIR),
-  // Random UUID filename — never derived from the client-supplied name — rules
-  // out path traversal and filename collisions/overwrites entirely.
-  filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}${PROFILE_PICTURE_MIME_TYPES[file.mimetype] || ''}`),
-});
 
 function profilePictureFileFilter(req, file, cb) {
   if (!Object.prototype.hasOwnProperty.call(PROFILE_PICTURE_MIME_TYPES, file.mimetype)) {
@@ -257,15 +253,24 @@ function profilePictureFileFilter(req, file, cb) {
 }
 
 export const profilePictureUpload = multer({
-  storage: profilePictureStorage,
+  storage: memory,
   fileFilter: profilePictureFileFilter,
-  limits: { fileSize: MAX_PROFILE_PICTURE_BYTES },
+  limits: { fileSize: MAX_PROFILE_PICTURE_BYTES, files: 1 },
 }).single('file');
+
+/** Local development only (no Cloudinary): writes the picture to disk under a random name; returns that name. */
+export async function saveProfilePictureLocally(file) {
+  if (isVercel()) throw new Error('Profile pictures are never stored on disk on Vercel.');
+  const name = `${crypto.randomUUID()}${PROFILE_PICTURE_MIME_TYPES[file.mimetype] || ''}`;
+  await fs.promises.writeFile(path.join(ensureDir(PROFILE_PICTURES_DIR), name), file.buffer, { flag: 'wx' });
+  return name;
+}
 
 export function profilePicturePublicPath(storedFileName) {
   return `/uploads/profile-pictures/${storedFileName}`;
 }
 
 export function deleteProfilePicture(storedFileName) {
-  fs.unlink(path.join(PROFILE_PICTURES_DIR, storedFileName), () => {});
+  if (!storedFileName) return;
+  fs.unlink(path.join(PROFILE_PICTURES_DIR, path.basename(storedFileName)), () => {});
 }

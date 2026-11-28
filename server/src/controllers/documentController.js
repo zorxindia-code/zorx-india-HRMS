@@ -5,7 +5,7 @@ import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAudit } from '../services/auditService.js';
 import { notify } from '../services/notificationService.js';
-import { assertWithinSizeLimit, storeDocumentFile, openStoredDocument, deleteStoredDocument } from '../services/fileStorageService.js';
+import { assertWithinSizeLimit, storeDocumentFile, openStoredDocument, deleteStoredDocument, safeOriginalName } from '../services/fileStorageService.js';
 import { DOCUMENT_TYPE, BACK_OFFICE_ROLES, NOTIFICATION_TYPE } from '../utils/constants.js';
 
 // Payslips share this storage but are managed only through payslipController.
@@ -32,7 +32,7 @@ export const uploadDocument = asyncHandler(async (req, res) => {
 
   assertWithinSizeLimit(documentType, req.file.size);
 
-  // The file is written only now, after validation (private Blob store or disk).
+  // The file is written only now, after validation (GridFS; content checked against its type).
   const stored = await storeDocumentFile(req.file);
   let document;
   try {
@@ -40,7 +40,7 @@ export const uploadDocument = asyncHandler(async (req, res) => {
       employeeId,
       uploadedBy: req.user._id,
       documentType,
-      originalFileName: req.file.originalname,
+      originalFileName: safeOriginalName(req.file.originalname),
       ...stored,
       mimeType: req.file.mimetype,
       sizeBytes: req.file.size,
@@ -182,7 +182,7 @@ export const downloadDocument = asyncHandler(async (req, res) => {
     throw ApiError.forbidden('You do not have permission to access this document.');
   }
 
-  // Authorized above; only now is the file opened (private Blob store or disk).
+  // Authorized above; only now is the file opened (GridFS, or disk for older records).
   const stream = await openStoredDocument(document);
   if (!stream) {
     throw ApiError.notFound('The document file could not be found.');

@@ -15,6 +15,7 @@ import {
   isVirtualTestUserEnabled,
   matchesVirtualTestCredentials,
   setVirtualAttendanceSnapshot,
+  unsafeTestUserConfig,
 } from '../src/utils/virtualTestUser.js';
 
 const app = createApp();
@@ -294,7 +295,45 @@ describe('virtual test user: feature flag gating', () => {
     env.testUser.allowInProduction = false;
     expect(isVirtualTestUserEnabled()).toBe(false);
 
+    // Opted in with a strong password (this suite's): allowed.
     env.testUser.allowInProduction = true;
     expect(isVirtualTestUserEnabled()).toBe(true);
+
+    // Opted in, but with a short example-style password: refused in production.
+    const savedPassword = env.testUser.password;
+    try {
+      env.testUser.password = 'Test@1234';
+      expect(isVirtualTestUserEnabled()).toBe(false);
+    } finally {
+      env.testUser.password = savedPassword;
+    }
+  });
+
+  test('production rejects unsafe test-account configurations (reasons name the rule, never the value)', () => {
+    const prod = (email, password) => unsafeTestUserConfig({ nodeEnv: 'production', email, password });
+    expect(prod('', 'Strong-Virtual-Account-2026')).toMatch(/must both be set/);
+    expect(prod('tester@zorx.test', '')).toMatch(/must both be set/);
+    expect(prod('tester@zorx.test', 'Test@1234')).toMatch(/at least 16 characters/);
+    expect(prod('tester@zorx.test', 'abcdefghijklmnopqrst')).toMatch(/letters and digits/);
+    expect(prod('tester@zorx.test', 'tester-password-2026')).toMatch(/email name/);
+    expect(prod('tester@zorx.test', 'Strong-Virtual-Account-2026')).toBeNull();
+    // Development and tests are unaffected.
+    expect(unsafeTestUserConfig({ nodeEnv: 'development', email: 'a@b.c', password: 'x' })).toBeNull();
+    expect(prod('tester@zorx.test', 'Test@1234')).not.toContain('Test@1234');
+  });
+
+  test('a production login with an unsafe test account is rejected like any wrong password', async () => {
+    env.testUser.enabled = true;
+    env.nodeEnv = 'production';
+    env.testUser.allowInProduction = true;
+    const savedPassword = env.testUser.password;
+    env.testUser.password = 'Test@1234'; // weak, like the old published example
+    try {
+      const res = await login(VIRTUAL_EMAIL, 'Test@1234');
+      expect(res.status).toBe(401);
+      expect(res.body.message).not.toMatch(/virtual/i);
+    } finally {
+      env.testUser.password = savedPassword;
+    }
   });
 });

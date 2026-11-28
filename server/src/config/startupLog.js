@@ -1,8 +1,11 @@
 import { env } from './env.js';
 import { getMailProvider, mailConfigWarnings } from '../services/mailService.js';
+import { testUserStartupProblem } from '../utils/virtualTestUser.js';
 
 /** Start-up configuration summary (provider and cloud NAMES only — keys and secrets are never logged). */
 export function logRuntimeConfig() {
+  const testUserProblem = testUserStartupProblem();
+  if (testUserProblem) console.error(`[auth] ERROR: the virtual test account is switched on but REFUSED as unsafe for production — ${testUserProblem}.`);
   console.log(`[mail] provider: ${getMailProvider() || 'none'}`);
   for (const w of mailConfigWarnings()) console.warn(`[mail] WARNING: ${w}`);
   if (env.cloudinary.enabled) {

@@ -279,7 +279,7 @@ describe('serverless app: authentication, attendance, uploads', () => {
     expect(await Attendance.countDocuments({ employeeId: employee._id })).toBe(1);
   });
 
-  test('on Vercel, document and payslip uploads are refused clearly (503) and nothing is stored', async () => {
+  test('on Vercel, documents and payslips are stored in GridFS through the serverless app (no disk) and download again', async () => {
     const employee = await account('staff@zorx.test');
     await account('hr@zorx.test', ROLES.ADMIN);
     const staff = await signIn(app, 'staff@zorx.test');
@@ -287,21 +287,19 @@ describe('serverless app: authentication, attendance, uploads', () => {
     const pdf = Buffer.from('%PDF-1.4\n%test\n');
     await withEnv({ VERCEL: '1' }, async () => {
       const doc = await request(app).post('/api/documents').set(bearer(staff.accessToken)).field('documentType', 'ID_PROOF').attach('file', pdf, { filename: 'id.pdf', contentType: 'application/pdf' });
-      expect(doc.status).toBe(503);
-      expect(doc.body.code).toBe('DOCUMENT_STORAGE_UNAVAILABLE');
+      expect(doc.status).toBe(201);
       const payslip = await request(app)
         .post('/api/documents/payslips')
         .set(bearer(hr.accessToken))
         .field('employeeId', String(employee.employee._id))
         .field('period', '2026-10')
         .attach('file', pdf, { filename: 'p.pdf', contentType: 'application/pdf' });
-      expect(payslip.status).toBe(503);
-      expect(payslip.body.code).toBe('DOCUMENT_STORAGE_UNAVAILABLE');
+      expect(payslip.status).toBe(201);
+      const dl = await request(otherInstance).get(`/api/documents/${payslip.body.data._id}/download`).set(bearer(staff.accessToken));
+      expect(dl.status).toBe(200); // served by another instance from the shared database
     });
-    expect(await ProfileDocument.countDocuments({})).toBe(0);
-    // Off Vercel (Render) the same upload still works exactly as before.
-    const onRender = await request(app).post('/api/documents').set(bearer(staff.accessToken)).field('documentType', 'ID_PROOF').attach('file', pdf, { filename: 'id.pdf', contentType: 'application/pdf' });
-    expect(onRender.status).toBe(201);
+    const stored = await ProfileDocument.find({}).lean();
+    expect(stored.map((d) => d.storage)).toEqual(['gridfs', 'gridfs']);
   });
 
   test('forgot-password replies at once and its email work is kept alive with waitUntil', async () => {

@@ -1,72 +1,114 @@
-# Backend migration: Render Free → Vercel Pro (Mumbai, Fluid compute)
+# ZORX HRMS backend migration: Render Free → Vercel Pro
 
-Branch `infra/vercel-backend-migration`. **Nothing here has been deployed.**
-Render remains the production backend until the DNS cut-over (§7). Every step
-marked **[you]** needs an account, a dashboard or a decision that the code
-cannot provide.
+Branch `infra/vercel-backend-migration`. **Nothing has been deployed.**
+Render stays the production backend until the DNS cut-over (§8). Steps marked
+**[you]** need a dashboard, an account or a decision.
 
-## 1. How the backend runs on each platform
+## 1. Final architecture
 
-| | Render (unchanged, rollback target) | Vercel (new) |
+| Layer | Service |
+|---|---|
+| Frontend | Vercel Pro, existing project `zorxindia.hrms`, unchanged |
+| Backend | Vercel Pro: Express preset, one Vercel Function, **Mumbai (`bom1`)**, **Fluid compute** |
+| Database | existing MongoDB Atlas cluster (Mumbai) |
+| Employee documents and payslips | **MongoDB GridFS**, bucket `documents`, in the app's own database |
+| Profile pictures | Cloudinary, existing account |
+| Rollback target | Render Free, same code on `main`, same database |
+
+There is **no Vercel Blob, no Static IPs and no new paid storage**.
+
+| | Render (rollback) | Vercel |
 |---|---|---|
-| Entry | `npm start` → `src/server.js` (`app.listen`) | `index.js` (default export, Express preset) → `src/serverless.js` |
-| App | `src/app.js` — same routes, responses and auth | the same `src/app.js` |
-| MongoDB | connected at process start | connected by an instance's first API request and shared by every concurrent request; retried after a failure |
-| Housekeeping at start | collections, indexes, content-calendar migration | none. Indexes: `npm run db:indexes` (read-only check) and `-- --apply` (creates missing ones, never drops) |
-| Pool | driver defaults | 10 connections, idle close after 10 s, `attachDatabasePool` |
-| Employee documents and payslips | private Vercel Blob if `BLOB_READ_WRITE_TOKEN` is set, else server disk | private Vercel Blob |
-| Profile pictures | Cloudinary (disk only in local development) | Cloudinary only, never the temporary disk |
-| Login / signup / password-reset limits | shared MongoDB counters | the same shared counters |
-| Sign-in cache | 15 s (one instance) | off: every request reads the account and its session |
-| Client IP | `TRUST_PROXY` (default 1) | Vercel's own `x-vercel-forwarded-for` and one trusted hop; `TRUST_PROXY` is ignored |
+| Entry | `npm start` → `src/server.js` | `server/index.js` → `src/serverless.js` (same `src/app.js`) |
+| MongoDB connection | opened at start | opened by an instance's first API request, then shared by all requests (pool of 10, idle close after 10 s, `attachDatabasePool`) |
+| Start-up housekeeping | collections, indexes, content-calendar migration | none. Indexes: `npm run db:indexes` |
+| Documents and payslips | GridFS; older records from disk | GridFS. Older disk records answer 404 (none exist in production) |
+| Profile pictures | Cloudinary | Cloudinary only. Never any disk |
+| Auth limits (login, signup, reset, integration) | shared MongoDB counters, fail closed | same |
+| Account and session checks | every request (account cached 15 s) | every request, no cache |
+| Client IP | `TRUST_PROXY` | Vercel's `x-vercel-forwarded-for` and one trusted hop |
 
-Vercel uses the first of `app.js`, `index.js`, `server.js`, `src/app.js`,
-`src/index.js`, `src/server.js` that imports `express`. `server/index.js`
-exists so that `src/app.js` is never picked. Never add `server/app.*`; a test
-guards this.
+Vercel picks the first of `app.js`, `index.js`, `server.js`, `src/app.js`,
+`src/index.js` or `src/server.js` that imports `express`. `server/index.js`
+exists for that reason. **Never add `server/app.*`**; a test guards this.
 
-## 2. Storage decision: Vercel Private Blob (not GridFS)
+## 2. Private file storage: MongoDB GridFS
 
-| | Vercel Private Blob (chosen) | MongoDB GridFS |
+- **Reuses the app's connection and pool.** There is one bucket object per connection and no connection per file (a test checks this).
+- **Private.** GridFS has no URL. A file is reached only through `GET /api/documents/:id/download`, after the existing check: owner or back office.
+- **Same routes and responses as before.** Records gain `storage: 'gridfs'`; older records without it are disk files.
+- **Uploads are validated before anything is stored:**
+  - at most **4 MB**, or 2 MB for a profile photo;
+  - type PDF, JPG or PNG; payslips PDF only;
+  - the **file's first bytes must match its type**, so an .exe or HTML page posing as a PDF or PNG is refused;
+  - the stored name is random; the display name is cleaned of paths, control characters and quotes, and capped at 150 characters.
+- **Failure safety:**
+  - A failed write removes its partial chunks.
+  - A refused upload (validation, duplicate payslip) is never stored, or its file is removed again.
+  - **Replacement:** the new file is saved first. The record is then pointed at it only if it still points at the old file. Only after that is the old file deleted. Two replacements at once cannot orphan or lose a file.
+  - One payslip per employee and month, guaranteed by a unique partial index `one_payslip_per_employee_month`.
+  - `npm run db:document-orphans` reports any file no record points at (read-only). `-- --apply` deletes such files older than one hour. An orphan can only appear if a process dies between storing a file and saving its record.
+- **Limits:** a 4 MB file plus its multipart framing is about 4.19 MB, under Vercel's 4.5 MB request limit. Downloads are at most 4 MB and streamed.
+
+### Required GridFS and new indexes
+| Collection | Index |
+|---|---|
+| `documents.files` | `{ filename: 1, uploadDate: 1 }` |
+| `documents.chunks` | `{ files_id: 1, n: 1 }` **unique** |
+| `profiledocuments` | `{ employeeId: 1, payslipPeriod: 1 }` unique, partial (`documentType: 'PAYSLIP'`) |
+| `ratelimits` | `{ resetAt: 1 }`, TTL `expireAfterSeconds: 0` |
+
+`npm run db:indexes` checks them all (read-only). `npm run db:indexes -- --apply`
+creates the missing ones and never drops any. The driver also creates the two
+GridFS indexes on the first upload into an empty bucket.
+
+### Capacity (production, measured read-only on 28 Nov 2026)
+| | Now | Expected growth |
 |---|---|---|
-| Confidentiality | private store: every read and write needs the store credentials; no public URL | private, inside the database |
-| Durability and backups | object storage separate from the database | **the cluster is Free/Flex tier** (500-connection limit observed): Free has 0.5 GB in total and no backups; Flex has 5 GB and daily snapshots |
-| Capacity used | none of the database quota | ~100–200 MB a year at current volume, competing with app data on 0.5 GB |
-| Cost (19 staff: ~4 documents each + 12 payslips a year, ≤ 4 MB, typically < 0.5 MB) | storage ≈ 0.2 GB × $0.023 = **< $0.01/month**; uploads and downloads are a few hundred operations a month; offset by the Pro usage credit | $0, until the Atlas tier has to grow |
-| Region | create the store in **bom1** (Mumbai) | same cluster (Mumbai) |
+| Data / on disk incl. indexes | 0.56 MB / 2.7 MB | app data ≈ 1–3 MB a year |
+| GridFS files | none yet | year 1 ≈ 110 MB (onboarding documents ≈ 4 × 19 × ~1 MB, plus 12 payslips × 19 × ~150 KB); then ≈ 45 MB a year |
+| Connections | 16 of 500 | Vercel ≤ 10 per instance (typically 1–3 instances) + Render ≤ 100 |
+| Tier | 500-connection limit → **Free (M0) or Flex** | Free: **512 MB storage, 100 operations per second, no automated backups**. Flex: 5 GB, 500 ops/s, daily snapshot |
 
-How it works:
-- Uploads still pass through the API: auth, type and size checks, at most 4 MB.
-- The API writes the file with `access: 'private'` under a random name, `hrms/documents/<uuid>.<ext>`.
-- Downloads are authorized first (owner or back office), then streamed from the store through the same route. Clients never see a Blob URL.
-- Payslip replacement deletes the old file. A refused upload leaves no file behind.
-- Each record stores `storage: 'blob' | 'disk'`. Records without it, i.e. every existing one, are disk. A file is always read from where it was written, on either platform.
-- Direct browser-to-Blob uploads are not used. At 4 MB they are not needed, and they would move the size and type checks out of the API.
+On Free, the documents fit for several years (512 MB − 3 MB ≈ 509 MB free).
+**But Free has no backups**, and GridFS documents and payslips would then exist
+in only one place. Decide one of these [you]:
+- **Flex tier:** a paid Atlas tier with daily snapshots.
+- **Scheduled `mongodump`:** a free, manual or scheduled export kept somewhere safe.
+- **Accept the risk explicitly.**
 
-**Size limits:** 4 MB for documents and payslips on both platforms (it was
-5 MB), and 2 MB for profile pictures. A 4 MB upload with its multipart framing
-is about 4.19 MB, under Vercel's 4.5 MB request limit. Downloads are at most
-4 MB and streamed.
+## 3. Profile pictures: Cloudinary
 
-## 3. Security notes (verified in code and tests)
+- **Uploads:** held in memory, checked against their type, then uploaded straight to Cloudinary. They are **resized to at most 512×512** (never upscaled), compressed with `q_auto:good` and **stored as WebP**, typically tens of KB.
+- **No orphaned images:** the record is swapped only if it still holds the picture that was read. The losing upload of two at once, or one whose record save fails, is deleted from Cloudinary again. The replaced image is deleted only if it is one of ours (our cloud and folder), never a seed or other image.
+- **No disk on Vercel:** with Cloudinary missing there, uploads answer a clear 503. Disk is used only in local development without Cloudinary.
+- **Self-service:** employees replace their own picture from their profile page (`POST /api/employees/me/profile-picture`) and can never change anyone else's. HR keeps `POST /api/employees/:id/profile-picture`.
+- **Fallback:** missing or broken pictures show the employee's initials everywhere (the shared avatar helper, with tests).
+- **Fixed:** `PATCH /api/employees/me/profile` no longer accepts `profileImage`, so it can't be set to an arbitrary URL. Other fields save as before.
+- **Existing records and images are not touched.** Production today: 0 Cloudinary pictures, 8 legacy disk URLs that already return 404 (they show initials), 5 static seed images.
 
-- **Client IP:** on Vercel it is taken only from Vercel's own header. A client-supplied `X-Forwarded-For` is never used.
-- **Cloudflare:** this only holds if `api.zorxindia.online` is **DNS-only**. Behind Cloudflare's proxy, Vercel sees Cloudflare's address.
-- **CORS:** only the frontend origins (`zorxindia.online`, `www.`, `zorxindiahrms.vercel.app`, plus `CLIENT_ORIGIN`) are allowed with credentials.
-- **Cookies:** the refresh cookie is `HttpOnly; Secure; SameSite=Strict; Path=/api/auth` and host-only on the API domain, so it survives the cut-over unchanged.
-- **Revocation:**
-  - A deactivation, role change or permission change takes effect at the next request on every instance.
-  - Signing out one device, "sign out everywhere", and refresh-token reuse stop that session's access token immediately, not after 15 minutes.
-  - Legacy 8-hour tokens still work, and still stop on deactivation or a password reset.
-- **Preview and staging isolation:** a non-production Vercel deployment **refuses to connect** when `MONGODB_DB` is `zorx_ms` (`PRODUCTION_DB_NAMES` can add names). The real boundary is the separate Atlas user in §5.
+## 4. Security (verified in code and tests)
 
-## 4. Vercel project settings [you]
+- **Auth rate limits fail closed:** if the attempt counter cannot be written, sign-in answers **503 before any password is checked**. A database fault can never turn into unlimited guessing.
+- **Virtual test account:** production refuses it unless `TEST_USER_ENABLED=true` **and** `ALLOW_VIRTUAL_TEST_USER=true` **and** the password is at least 16 characters, mixes letters and digits, and does not contain the email name. An unsafe configuration cannot sign in, and start-up logs the rule that failed, never the value. The example values have been removed from `.env.example`.
+- **Revocation is immediate on every instance:**
+  - deactivation, role and permission changes;
+  - signing out one device; "sign out everywhere"; refresh-token reuse.
+  - Persistent 30-day login and legacy 8-hour tokens keep working.
+- **Client IP on Vercel:** taken only from Vercel's header. A client-supplied `X-Forwarded-For` is ignored.
+- **CORS:** only the frontend origins plus `CLIENT_ORIGIN`, with credentials.
+- **Cookies:** the refresh cookie is `HttpOnly; Secure; SameSite=Strict; Path=/api/auth`, host-only on the API domain.
+- **Preview isolation:** a non-production Vercel deployment refuses to connect when `MONGODB_DB` is `zorx_ms` (`PRODUCTION_DB_NAMES` can add names). The real boundary is the staging database user (§6).
+- **Repository: currently PUBLIC on GitHub** [you]: Settings → General → Danger Zone → Change visibility → Private. Vercel's Git integration works with private repositories.
+- **Secret scan:** the full history and tracked files contain none of the real values in `server/.env`.
 
-Create a **new** project in the ZORX (Pro) team; do not reuse `zorxindia.hrms`.
+## 5. Vercel project settings [you]
+
+Create a **new** project in the ZORX (Pro) team.
 
 | Setting | Value |
 |---|---|
-| Project name | `zorx-india-hrms-api` (suggested) |
+| Project name | `zorx-india-hrms-api` |
 | Git repository | `zorxindia-code/zorx-india-HRMS` |
 | Framework preset | **Express** |
 | Root directory | `server` |
@@ -77,114 +119,114 @@ Create a **new** project in the ZORX (Pro) team; do not reuse `zorxindia.hrms`.
 | Fluid compute | on, from `server/vercel.json`; confirm in Settings → Functions |
 | Max duration / memory | defaults (300 s; Standard 2 GB / 1 vCPU) |
 | Production branch | `main` |
-| Deployment Protection | keep Vercel Authentication for previews; see §6 for staging |
-
-### Blob stores [you — needs your approval to create]
-1. Storage → Create → Blob, access **Private**, region **bom1**. Name it e.g. `hrms-documents-prod` and connect it to the API project for the **Production** environment only. This adds `BLOB_STORE_ID` and uses Vercel's OIDC token.
-2. Optional for staging: a second private store, `hrms-documents-staging`, connected to **Preview** only.
-3. For a Render rollback: copy the production store's read-write token into Render as `BLOB_READ_WRITE_TOKEN`. Render then keeps new uploads in the same private store and can read files uploaded on Vercel.
 
 ### Environment variables (names only)
 
-**Production** (values from Render unless stated):
+**Production:**
 - Required:
-  - `NODE_ENV=production`, `MONGODB_URI`, `MONGODB_DB=zorx_ms`
+  - `NODE_ENV=production`
+  - `MONGODB_URI` (production app user, §6), `MONGODB_DB=zorx_ms`
   - `JWT_SECRET` — **identical to Render**, or everyone is signed out at the cut-over
-- Storage:
-  - `BLOB_STORE_ID`, added automatically when the store is connected; or `BLOB_READ_WRITE_TOKEN`
-  - `CLOUDINARY_URL` (or `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`); `CLOUDINARY_FOLDER` (optional, default `zorx_hrms`)
-- Mail and links: `RESEND_API_KEY`, `MAIL_FROM` (or `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`); `APP_URL`; `CLIENT_ORIGIN` if Render has it
-- Only if used: `ATTENDANCE_WIFI_ALLOWED_IPS` (production uses GPS today), `PERSONAL_MANAGER_INTEGRATION_TOKEN`, `PERSONAL_MANAGER_EMPLOYEE_ID`
+- Profile pictures: `CLOUDINARY_URL` (or `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`), `CLOUDINARY_FOLDER` (optional, default `zorx_hrms`)
+- Mail and links: `RESEND_API_KEY`, `MAIL_FROM` (or `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`), `APP_URL`, `CLIENT_ORIGIN` if Render has it
+- Only if used: `ATTENDANCE_WIFI_ALLOWED_IPS`, `PERSONAL_MANAGER_INTEGRATION_TOKEN`, `PERSONAL_MANAGER_EMPLOYEE_ID`
 - Optional, as on Render: `JWT_EXPIRES_IN`, `ACCESS_TOKEN_TTL`, `SESSION_MAX_DAYS`, `SESSION_COOKIE_SECURE`, `LEGACY_LOGIN_TOKENS`, `SETTINGS_CACHE_MS`, `TIMEZONE`, `WORKING_START_TIME`, `WORKING_END_TIME`, `BREAK_DURATION_MINUTES`, `LATE_THRESHOLD_MINUTES`, `HALF_DAY_THRESHOLD_MINUTES`, `OFFICE_LATITUDE`, `OFFICE_LONGITUDE`, `OFFICE_ATTENDANCE_RADIUS`
-- New and optional (the defaults are right): `MONGO_MAX_POOL_SIZE`, `MONGO_MAX_IDLE_TIME_MS`, `MONGO_SERVER_SELECTION_TIMEOUT_MS`, `MONGO_AUTO_INDEX`, `PRINCIPAL_CACHE_MS` (leave unset on Vercel = off), `PRODUCTION_DB_NAMES`
-- **Do not set:** `PORT`, `TRUST_PROXY` (ignored on Vercel), `TEST_USER_ENABLED`, `ALLOW_VIRTUAL_TEST_USER`, `TEST_USER_EMAIL`, `TEST_USER_PASSWORD`
+- Optional tuning (the defaults are right): `MONGO_MAX_POOL_SIZE`, `MONGO_MAX_IDLE_TIME_MS`, `MONGO_SERVER_SELECTION_TIMEOUT_MS`, `MONGO_AUTO_INDEX`, `PRINCIPAL_CACHE_MS` (leave unset on Vercel = off), `PRODUCTION_DB_NAMES`
+- **Do not set:** `PORT`, `TRUST_PROXY` (ignored on Vercel), and none of `TEST_USER_ENABLED`, `ALLOW_VIRTUAL_TEST_USER`, `TEST_USER_EMAIL`, `TEST_USER_PASSWORD`
 
 **Preview** (staging and every branch). No production values at all:
-- `MONGODB_URI` with the **staging** Atlas user; `MONGODB_DB=zorx_ms_staging`
-- `JWT_SECRET`: a **different** secret, so tokens never cross between staging and production
-- The staging Blob store, or none (uploads then answer "not available")
-- Cloudinary: none, or `CLOUDINARY_FOLDER=zorx_hrms_staging`
-- No mail key, or a test sender
+- `NODE_ENV=production`
+- `MONGODB_URI` with the **staging** user; `MONGODB_DB=zorx_ms_staging`. GridFS files are then stored in the staging database automatically.
+- `JWT_SECRET`: a **different** secret
 - `CLIENT_ORIGIN=https://staging.zorxindia.online`
+- Cloudinary: none (uploads answer "not configured"), or the same account with `CLOUDINARY_FOLDER=zorx_hrms_staging`
+- No mail key, or a test sender
 
-## 5. MongoDB Atlas [you]
+## 6. MongoDB Atlas [you]
 
-- **Tier:** the cluster reports 500 connections, so it is Free (M0) or Flex. Free allows 100 operations per second and Flex 500. On Vercel each API request now reads the account and its session; that is a few more reads per request, fine for 19 staff. If Atlas reports throttling, move to Flex.
-- **Network access:** Vercel functions have no fixed outbound IPs. Fixed IPs need Vercel Static IPs, a paid add-on at $100/month per project, which needs your approval. Without it, the Atlas IP access list must allow `0.0.0.0/0`. Check the current list first:
-  - If it already has `0.0.0.0/0`, nothing gets weaker.
-  - If it is limited to Render's ranges, opening it is a weakening. Compensate with the users below, or buy Static IPs.
-- **Least-privilege users** (recommended in any case):
-  - `hrms-prod-app`: `readWrite@zorx_ms` only, with a new long random password, used by Vercel Production (and Render).
-  - `hrms-staging`: `readWrite@zorx_ms_staging` only, used by Vercel Preview. It **cannot read production data**, whatever the code does.
-- **Staging data:** copy production into `zorx_ms_staging` (`mongodump --db zorx_ms` then `mongorestore --nsFrom 'zorx_ms.*' --nsTo 'zorx_ms_staging.*'`), or seed it with test data. Never run `npm run seed` against `zorx_ms`.
+1. **Database users, least privilege:**
+   - `hrms-prod-app`: `readWrite@zorx_ms` only, with a new long random password. Use it for Vercel Production, and for Render after updating Render's `MONGODB_URI` in a quiet moment.
+   - `hrms-staging`: `readWrite@zorx_ms_staging` only. It **cannot read production data**, whatever the code does.
+2. **Network access:** Vercel functions have no fixed outbound IPs (fixed ones would need paid Static IPs, not used here). Check Atlas → Network Access:
+   - If `0.0.0.0/0` is already present, nothing gets weaker.
+   - If access is limited to Render's ranges, adding `0.0.0.0/0` is a real weakening. It is then mitigated only by the least-privilege users, their strong passwords, and TLS, which Atlas enforces.
+3. **Staging database:**
+   - Fill it with test data, or a copy: `mongodump --db zorx_ms` then `mongorestore --nsFrom 'zorx_ms.*' --nsTo 'zorx_ms_staging.*'`. The copy includes any GridFS files.
+   - Then create its indexes: `MONGODB_URI=… MONGODB_DB=zorx_ms_staging npm run db:indexes -- --apply`.
+   - Never run `npm run seed` against `zorx_ms`.
+4. **Backups:** decide per §2.
 
-## 6. Staging deployment and validation
+## 7. Staging deployment and validation
 
-1. Do the §4 and §5 setup. Domains, both under `zorxindia.online` so the `SameSite=Strict` cookie works:
+1. Do §5 and §6. Domains, both under `zorxindia.online` so the `SameSite=Strict` cookie works:
    - API project → Domains: `api-staging.zorxindia.online` → Git branch `infra/vercel-backend-migration`.
-   - Frontend project `zorxindia.hrms` → Domains: `staging.zorxindia.online` → the same branch, with a branch-scoped Preview variable `VITE_API_URL=https://api-staging.zorxindia.online/api`.
+   - Frontend project → Domains: `staging.zorxindia.online` → the same branch, with a branch-scoped Preview variable `VITE_API_URL=https://api-staging.zorxindia.online/api`.
    - Cloudflare: two **new** CNAME records, **DNS only**, to the targets Vercel shows. Existing records are not touched.
-   - Deployment Protection: browser calls to a protected preview receive Vercel's login page. For the staging period, sign in to Vercel in the test browser, or exclude this project's previews from protection.
+   - Deployment Protection: for the staging period, sign in to Vercel in the test browser, or exclude this project's previews.
 2. Push the branch [you].
-3. Create the indexes in the **staging** database (the new `ratelimits` TTL index), from a shell with the staging values: `MONGODB_URI=… MONGODB_DB=zorx_ms_staging npm run db:indexes -- --apply`.
-4. Validate:
-   - `curl -s https://api-staging.zorxindia.online/api/version` → `"platform":"vercel"` and the branch commit.
-   - `curl -sI https://api-staging.zorxindia.online/health` → `server: Vercel` and no `cf-ray` header (DNS-only).
-   - In the browser at `https://staging.zorxindia.online`, as an employee and as HR:
-     - sign in, reload (the session is kept), sign out, sign out everywhere;
-     - check in and out, breaks;
-     - leave with a supporting document, approval; WFH and onsite;
-     - **upload a document, download it, try another employee's document (must fail)**;
-     - **payslip upload, replace and download**;
-     - profile picture: HR upload and employee self-upload;
-     - reports with CSV and PDF export; notifications; forgot password.
-   - Deactivate a test employee: their open browser is locked out at the next click.
-   - 21 wrong passwords from one network within 15 minutes: the 21st gets "Too many login attempts", whichever instance answers.
-   - Vercel Logs: `[server] ZORX INDIA API ready on Vercel (bom1)`, no errors. Atlas: the connection count stays low and drops when idle.
+3. Check:
+   - `curl -s https://api-staging.zorxindia.online/api/version` → `"platform":"vercel"`.
+   - `curl -sI https://api-staging.zorxindia.online/health` → `server: Vercel`, no `cf-ray`.
+4. In the browser, as an employee and as HR:
+   - sign in, reload, sign out, sign out everywhere;
+   - check in and out, breaks;
+   - leave with a supporting document; WFH and onsite requests;
+   - **document upload and download, and another employee's document (must fail)**;
+   - **payslip upload, a duplicate (must say "already exists"), replace, download**;
+   - profile picture by HR and by the employee themselves; a broken picture shows initials;
+   - reports with CSV and PDF export, notifications, forgot password;
+   - deactivate a test employee: their open browser is locked out at the next click;
+   - 21 wrong passwords within 15 minutes: the 21st says "Too many login attempts".
+5. `npm run db:indexes` and `npm run db:document-orphans` against staging: `0 missing`, `0 orphan(s)`.
+6. Vercel Logs: `ready on Vercel (bom1)` and no errors. Atlas Metrics: connections stay low.
 
-## 7. Production cut-over
+## 8. Production cut-over
 
-1. Merge to `main` [you]. Render redeploys the same code, which is compatible. On its start, Render's automatic index build creates the `ratelimits` collection and its TTL index in production. That is the only database change, and it is additive. Vercel builds the production deployment, reachable at first only on its `*.vercel.app` URL. Check `/api/health` and `/api/version` there.
-2. Confirm the indexes: `npm run db:indexes` (read-only) → `0 missing`.
-3. Quiet hour. Note the current Cloudflare `api` record (type, target, proxied) for rollback.
-4. API project → Domains: add `api.zorxindia.online`. In Cloudflare, point `api` to the target Vercel shows, **DNS only**.
-5. Verify:
-   - `/api/version` shows `"platform":"vercel"`, and `curl -sI` shows no `cf-ray`.
-   - Sign in on `www.zorxindia.online` (existing sessions continue), check in, and download a document.
-6. Keep Render running, with `BLOB_READ_WRITE_TOKEN` set, for at least a week.
+1. Make the repository private, and finish §6 [you].
+2. Merge to `main` [you].
+   - Render redeploys the same code; its start-up index build adds the `ratelimits` TTL index and the payslip unique index (additive; production has 0 payslips).
+   - The GridFS collections appear with the first upload.
+   - Vercel builds production, at first reachable only on its `*.vercel.app` URL. Check `/api/health` and `/api/version` there.
+3. `npm run db:indexes` against production (read-only) → `0 missing` (or GridFS missing until the first upload; `-- --apply` creates them).
+4. Quiet hour. Note the current Cloudflare `api` record (type, target, proxied) for rollback.
+5. API project → Domains: add `api.zorxindia.online`. In Cloudflare, point `api` to Vercel's target, **DNS only**.
+6. Verify:
+   - `/api/version` → `"platform":"vercel"`, and no `cf-ray` header.
+   - Sign in on `www.zorxindia.online` (existing sessions continue), check in, upload and download a document.
+7. Keep Render running for at least a week.
 
 The frontend needs no change; `VITE_API_URL` stays `https://api.zorxindia.online/api`.
 
-## 8. Rollback
+## 9. Rollback
 
-- **DNS:** set the Cloudflare `api` record back to Render's target and proxy state. Render runs the same `main`.
-  - Sessions, rate-limit counters and documents are shared through MongoDB and the Blob store.
-  - Blob files stay readable on Render only if `BLOB_READ_WRITE_TOKEN` is set there. Without it, those downloads answer a clear 503.
-- **Code:** revert the merge commit on `main` and push. The new `storage` field and the `ratelimits` collection are additive; older code ignores them.
+- **DNS:** set the Cloudflare `api` record back to Render's target and proxy state. Render runs the same `main` against the same database. GridFS documents, sessions and rate-limit counters all live there, so everything stays available with no extra variables.
+- **Code:** revert the merge commit on `main` and push.
+  - The `storage` field, the `documents.*` GridFS collections and the new indexes are additive.
+  - Caveat: pre-migration code cannot serve GridFS documents uploaded in the meantime. Prefer the DNS rollback, which keeps the new code.
 
-## 9. Estimated monthly cost
+## 10. Estimated monthly cost
 
 | Item | Estimate |
 |---|---|
-| Vercel Functions (bom1: ~0.5 M requests, ~3 CPU-h, ~600 GB-h memory) | ~$5–10 |
-| Vercel Blob (≤ 0.2 GB, a few hundred operations, small transfer) | < $0.10 |
-| MongoDB (`ratelimits` counters, a few KB) | $0 |
-| Optional Vercel Static IPs (only if Atlas must stay allowlisted) | $100, **not included — needs approval** |
-| **Total** | **~$5–10**, offset by the Pro monthly usage credit |
+| Vercel Functions, bom1 (~0.5 M requests, ~3 CPU-h, ~600 GB-h) | ~$5–10, offset by the Pro usage credit |
+| GridFS storage | $0 on the existing tier (≈ 110 MB in year 1) |
+| Cloudinary | existing account; optimized pictures stay small |
+| MongoDB rate-limit counters | $0 (a few KB) |
+| Vercel Blob / Static IPs | **not used** |
+| Optional: Atlas Flex, for backups and headroom | Atlas Flex pricing; only if you choose it (§2) |
 
-Check Vercel → Usage after a week on staging and after the cut-over.
-
-## 10. Feature status on Vercel (nothing is silently disabled)
+## 11. Feature status on Vercel (nothing silently disabled)
 
 | Feature | On Vercel |
 |---|---|
 | All API routes and responses | unchanged (`/api/version` adds `platform`) |
-| Documents and payslips (upload, download, approve, replace) | work with the Blob store; without one, an explicit 503 "not available" |
-| Profile pictures | Cloudinary; without it, an explicit 503. Broken pictures show initials; employees can replace their own |
-| Legacy `/uploads/profile-pictures/*` URLs | not served; already 404 on Render (files lost) |
+| Documents and payslips (upload, download, approve, replace) | work (GridFS) |
+| Profile pictures | Cloudinary; without it, an explicit 503. Initials fallback; employee self-replace |
+| Legacy `/uploads/profile-pictures/*` URLs | not served; already 404 on Render, now shown as initials |
 | Forgot-password email | sent after the reply, kept alive with `waitUntil` |
-| Login / signup / reset limits | shared across instances |
-| General API limit (300 per 15 min per user) | per instance, intentionally: avoids a database write per request |
-| Company Wi-Fi attendance | works with the DNS-only setup |
+| Login / signup / reset limits | shared, fail closed |
+| General API limit (300 per 15 min per user) | per instance, intentionally (avoids a write per request) |
+| Attendance (GPS, Wi-Fi, duplicate protection) | unchanged; Wi-Fi requires DNS-only |
 | Start-up content-calendar migration | not run; already applied, idempotent |
-| Upload size | 4 MB, was 5 MB; the same on Render |
+| Upload size | 4 MB (was 5 MB), the same on Render |
+| `PATCH /employees/me/profile` `profileImage` | ignored (security fix); pictures are changed by upload |

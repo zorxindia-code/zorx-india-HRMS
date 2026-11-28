@@ -88,7 +88,9 @@ export const updateOwnProfileSchema = z.object({
       relation: z.string().optional(),
     })
     .optional(),
-  profileImage: z.string().optional(),
+  // No profileImage: an employee changes their picture only by uploading one
+  // (POST /employees/me/profile-picture). A client-supplied URL here used to be
+  // stored as-is; unknown fields are now dropped by validation.
 });
 
 export const updateStatusSchema = z.object({

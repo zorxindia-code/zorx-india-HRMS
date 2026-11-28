@@ -16,9 +16,6 @@ process.env.CLOUDINARY_URL = '';
 process.env.CLOUDINARY_CLOUD_NAME = '';
 process.env.CLOUDINARY_API_KEY = '';
 process.env.CLOUDINARY_API_SECRET = '';
-// Never use a real Vercel Blob store from tests (tests inject an in-memory fake).
-process.env.BLOB_READ_WRITE_TOKEN = '';
-process.env.BLOB_STORE_ID = '';
 // Tests decide per case whether they run "on Vercel".
 delete process.env.VERCEL;
 delete process.env.VERCEL_ENV;

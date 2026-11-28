@@ -1,4 +1,5 @@
 import { RateLimit } from '../models/RateLimit.js';
+import { ApiError } from '../utils/ApiError.js';
 
 /**
  * express-rate-limit store backed by MongoDB, shared by all server instances.
@@ -41,13 +42,18 @@ export class MongoRateLimitStore {
     const run = () => this.model.collection.findOneAndUpdate({ _id: this.key(key) }, update, { upsert: true, returnDocument: 'after' });
     let doc;
     try {
-      doc = await run();
+      try {
+        doc = await run();
+      } catch (err) {
+        // Two instances inserting the very first hit at the same moment: one wins the
+        // insert, the other retries once as an update of that document.
+        if (err?.code !== 11000) throw err;
+        doc = await run();
+      }
     } catch (err) {
-      // Two instances inserting the very first hit at the same moment: one wins the
-      // insert, the other retries once as an update of that document.
-      if (err?.code !== 11000) throw err;
-      doc = await run();
+      throw storeFailure(err);
     }
+    if (!doc || !Number.isFinite(doc.hits)) throw storeFailure(new Error('no counter returned'));
     return { totalHits: doc.hits, resetTime: doc.resetAt };
   }
 
@@ -66,14 +72,23 @@ export class MongoRateLimitStore {
   }
 }
 
+/** The attempt cannot be counted: refuse it (503), never let it through uncounted. */
+function storeFailure(err) {
+  console.error(`[rate-limit] could not count an attempt: ${err?.message || err}`);
+  const failure = new ApiError(503, 'Sign-in is temporarily unavailable. Please try again in a moment.');
+  failure.code = 'RATE_LIMIT_UNAVAILABLE';
+  return failure;
+}
+
 /**
- * Options for a shared limiter. If the counter cannot be written (database
- * hiccup) the request is let through and the failure logged: these endpoints need
- * the database themselves, so blocking would only turn a hiccup into an outage.
+ * Options for a shared limiter. FAIL CLOSED: if the counter cannot be written the
+ * request is refused with 503 before the password (or OTP, or token) is checked —
+ * a partial database failure (e.g. writes failing while reads still work) must
+ * never turn into unlimited guessing.
  */
 export function sharedLimiterOptions(prefix) {
   return {
     store: new MongoRateLimitStore({ prefix }),
-    passOnStoreError: true,
+    passOnStoreError: false,
   };
 }

@@ -7,10 +7,10 @@ const profileDocumentSchema = new mongoose.Schema(
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     documentType: { type: String, enum: Object.values(DOCUMENT_TYPE), required: true },
     originalFileName: { type: String, required: true },
-    // Where the file is kept: 'blob' (private Vercel Blob store) or 'disk' (server
-    // uploads directory). Missing = 'disk' — every record created before Blob existed.
-    storage: { type: String, enum: ['disk', 'blob'] },
-    // File name on disk, or the pathname in the private Blob store — never a public URL.
+    // Where the file is kept: 'gridfs' (MongoDB GridFS bucket "documents") or 'disk'
+    // (server uploads directory). Missing = 'disk' — every record created before GridFS.
+    storage: { type: String, enum: ['disk', 'gridfs'] },
+    // GridFS file id, or the file name on disk — never a public URL.
     storedFileName: { type: String, required: true },
     mimeType: { type: String, required: true },
     sizeBytes: { type: Number, required: true },
@@ -18,13 +18,18 @@ const profileDocumentSchema = new mongoose.Schema(
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     reviewedAt: { type: Date },
     rejectionReason: { type: String, default: '' },
-    // PAYSLIP only: the pay month as 'YYYY-MM'. Not indexed on purpose (indexes are
-    // built on startup); payslip lookups are always scoped to one employee.
+    // PAYSLIP only: the pay month as 'YYYY-MM'.
     payslipPeriod: { type: String, default: null },
   },
   { timestamps: true }
 );
 
 profileDocumentSchema.index({ employeeId: 1, createdAt: -1 });
+// At most one payslip per employee and month, even when two uploads race (the
+// upload treats a duplicate-key error exactly like "a payslip already exists").
+profileDocumentSchema.index(
+  { employeeId: 1, payslipPeriod: 1 },
+  { unique: true, partialFilterExpression: { documentType: 'PAYSLIP' }, name: 'one_payslip_per_employee_month' }
+);
 
 export const ProfileDocument = mongoose.model('ProfileDocument', profileDocumentSchema);

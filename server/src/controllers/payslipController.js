@@ -5,7 +5,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAudit } from '../services/auditService.js';
-import { storeDocumentFile, deleteStoredDocument } from '../services/fileStorageService.js';
+import { storeDocumentFile, deleteStoredDocument, safeOriginalName } from '../services/fileStorageService.js';
 import { DOCUMENT_TYPE } from '../utils/constants.js';
 
 // Payslips are ProfileDocuments of type PAYSLIP: same private storage and the same
@@ -73,14 +73,14 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
   const employee = await Employee.findById(employeeId).select('firstName lastName');
   if (!employee) throw ApiError.badRequest('The selected employee could not be found.');
 
-  // Written only after validation (private Blob store or disk).
+  // Written only after validation (GridFS; content checked against its type).
   const stored = await storeDocumentFile(req.file);
   let kept = false; // once a record points at the new file, it must never be deleted
 
   try {
     const fileFields = {
       uploadedBy: req.user._id,
-      originalFileName: req.file.originalname,
+      originalFileName: safeOriginalName(req.file.originalname, 'payslip.pdf'),
       ...stored,
       mimeType: req.file.mimetype,
       sizeBytes: req.file.size,
@@ -88,9 +88,18 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
     };
     const key = { employeeId, documentType: DOCUMENT_TYPE.PAYSLIP, payslipPeriod: period };
 
-    // Insert only if there's no payslip for this employee + month yet.
-    const result = await ProfileDocument.findOneAndUpdate(key, { $setOnInsert: { ...key, ...fileFields } }, { upsert: true, new: false, includeResultMetadata: true });
-    const existing = result.lastErrorObject?.updatedExisting ? result.value : null;
+    // Insert only if there's no payslip for this employee + month yet. Two uploads
+    // racing for the same month: the unique index lets one insert; the other gets
+    // a duplicate-key error and is treated exactly as "a payslip already exists".
+    let existing = null;
+    try {
+      const result = await ProfileDocument.findOneAndUpdate(key, { $setOnInsert: { ...key, ...fileFields } }, { upsert: true, new: false, includeResultMetadata: true });
+      existing = result.lastErrorObject?.updatedExisting ? result.value : null;
+    } catch (err) {
+      if (err?.code !== 11000) throw err;
+      existing = await ProfileDocument.findOne(key);
+      if (!existing) throw err;
+    }
     let payslip;
     if (!existing) {
       kept = true;
@@ -98,9 +107,21 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
     } else if (!replace) {
       throw ApiError.conflict(`A payslip for ${periodLabel(period)} already exists for this employee. Choose "Replace" to overwrite it.`);
     } else {
-      payslip = await ProfileDocument.findOneAndUpdate({ _id: existing._id }, { $set: fileFields }, { new: true });
+      // The new file is already saved. Point the record at it ONLY if the record
+      // still points at the file we read — so the old file is deleted only after
+      // the replacement is stored and referenced, and two replacements racing can
+      // never leave a file nobody points at.
+      const previous = await ProfileDocument.findOneAndUpdate(
+        { _id: existing._id, storedFileName: existing.storedFileName },
+        { $set: fileFields },
+        { new: false }
+      );
+      if (!previous) {
+        throw ApiError.conflict('This payslip was just changed by someone else. Please check it and try again.');
+      }
       kept = true;
-      await deleteStoredDocument(existing); // the replaced file, from wherever it was stored
+      payslip = await ProfileDocument.findById(existing._id);
+      await deleteStoredDocument(previous); // the replaced file, from wherever it was stored
     }
 
     const name = `${employee.firstName} ${employee.lastName || ''}`.trim();

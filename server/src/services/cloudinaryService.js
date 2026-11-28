@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import fs from 'fs/promises';
 import { env } from '../config/env.js';
 
 // Minimal Cloudinary client (signed Upload API) — no SDK dependency.
@@ -46,16 +45,20 @@ async function signedPost(path, params, file) {
   return body;
 }
 
+// Profile pictures are shown at most a few hundred pixels wide: Cloudinary stores a
+// copy no larger than 512×512 (aspect kept, never upscaled), recompressed and as
+// WebP — typically a few tens of KB instead of a multi-MB phone photo.
+export const PROFILE_PICTURE_TRANSFORMATION = 'c_limit,w_512,h_512/q_auto:good';
+
 /**
- * Uploads a local image file into `<CLOUDINARY_FOLDER>/<subfolder>` under a
- * random public id. Returns { url (https), publicId }.
+ * Uploads an image held in memory into `<CLOUDINARY_FOLDER>/<subfolder>` under a
+ * random public id (never overwriting), optimized as above. Returns { url (https), publicId }.
  */
-export async function uploadImageFile(filePath, { subfolder, mimeType }) {
-  const buffer = await fs.readFile(filePath);
+export async function uploadImageBuffer(buffer, { subfolder, mimeType }) {
   const file = new Blob([buffer], { type: mimeType || 'application/octet-stream' });
   const body = await signedPost(
     'image/upload',
-    { folder: `${env.cloudinary.folder}/${subfolder}`, public_id: crypto.randomUUID(), overwrite: 'false' },
+    { folder: `${env.cloudinary.folder}/${subfolder}`, public_id: crypto.randomUUID(), overwrite: 'false', transformation: PROFILE_PICTURE_TRANSFORMATION, format: 'webp' },
     file
   );
   return { url: body.secure_url, publicId: body.public_id };

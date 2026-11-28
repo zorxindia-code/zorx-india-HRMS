@@ -29,7 +29,30 @@ export const VIRTUAL_EMPLOYEE_ID = new mongoose.Types.ObjectId('2222222222222222
 export function isVirtualTestUserEnabled() {
   if (!env.testUser.enabled) return false;
   if (env.nodeEnv === 'production' && !env.testUser.allowInProduction) return false;
+  if (unsafeTestUserConfig()) return false;
   return true;
+}
+
+/**
+ * Why the configured virtual test account is unsafe for PRODUCTION, or null.
+ * Production refuses the account (it simply cannot sign in) unless it has an
+ * email and a strong, non-example password: at least 16 characters mixing
+ * letters and digits. This rules out the short example password published in
+ * .env.example and tests. Never returns or logs the values themselves.
+ */
+export function unsafeTestUserConfig({ nodeEnv = env.nodeEnv, email = env.testUser.email, password = env.testUser.password } = {}) {
+  if (nodeEnv !== 'production') return null;
+  if (!email || !password) return 'TEST_USER_EMAIL and TEST_USER_PASSWORD must both be set';
+  if (password.length < 16) return 'TEST_USER_PASSWORD must be at least 16 characters in production';
+  if (!/[a-z]/i.test(password) || !/\d/.test(password)) return 'TEST_USER_PASSWORD must mix letters and digits';
+  if (password.toLowerCase().includes(email.split('@')[0].toLowerCase())) return 'TEST_USER_PASSWORD must not contain the email name';
+  return null;
+}
+
+/** Start-up warning (names only): the account is switched on but refused as unsafe. */
+export function testUserStartupProblem() {
+  if (!env.testUser.enabled || env.nodeEnv !== 'production' || !env.testUser.allowInProduction) return null;
+  return unsafeTestUserConfig();
 }
 
 export function matchesVirtualTestCredentials(email, password) {

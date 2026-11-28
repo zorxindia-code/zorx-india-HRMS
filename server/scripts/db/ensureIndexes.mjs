@@ -49,6 +49,33 @@ for (const name of mongoose.modelNames().sort()) {
   }
 }
 
+// GridFS bucket "documents" (employee documents and payslips). The driver also
+// creates these on the first upload into an empty bucket; checked here so staging
+// and production can be verified before relying on it.
+const GRIDFS = [
+  { collection: 'documents.files', key: { filename: 1, uploadDate: 1 }, options: {} },
+  { collection: 'documents.chunks', key: { files_id: 1, n: 1 }, options: { unique: true } },
+];
+for (const { collection, key, options } of GRIDFS) {
+  try {
+    const existing = await mongoose.connection.db.collection(collection).indexes().catch((err) => (err.codeName === 'NamespaceNotFound' ? [] : Promise.reject(err)));
+    const found = existing.some((i) => JSON.stringify(i.key) === JSON.stringify(key) && Boolean(i.unique) === Boolean(options.unique));
+    if (found) {
+      console.log(`  ok      GridFS (${collection})`);
+      continue;
+    }
+    missing += 1;
+    console.log(`  MISSING GridFS (${collection}): ${JSON.stringify(key)}${options.unique ? ' unique' : ''}`);
+    if (APPLY) {
+      await mongoose.connection.db.collection(collection).createIndex(key, options);
+      console.log(`  created GridFS (${collection})`);
+    }
+  } catch (err) {
+    failures += 1;
+    console.error(`  ERROR   GridFS (${collection}): ${err.message}`);
+  }
+}
+
 await mongoose.disconnect();
 console.log(`[indexes] ${missing} missing index(es)${APPLY && missing ? ' created' : ''}; ${failures} error(s).`);
 process.exitCode = failures || (missing && !APPLY) ? 1 : 0;

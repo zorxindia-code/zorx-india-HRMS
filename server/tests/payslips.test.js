@@ -1,4 +1,4 @@
-import fs from 'fs';
+import mongoose from 'mongoose';
 import request from 'supertest';
 import { startTestDb, stopTestDb, clearTestDb } from './testDb.js';
 import { createApp } from '../src/app.js';
@@ -6,7 +6,6 @@ import { User } from '../src/models/User.js';
 import { Employee } from '../src/models/Employee.js';
 import { ProfileDocument } from '../src/models/ProfileDocument.js';
 import { AuditLog } from '../src/models/AuditLog.js';
-import { UPLOADS_DIR } from '../src/services/fileStorageService.js';
 import { ROLES } from '../src/utils/constants.js';
 
 const app = createApp();
@@ -37,7 +36,6 @@ const download = (token, id) =>
     res.on('end', () => cb(null, Buffer.concat(chunks)));
   });
 
-let filesBefore;
 beforeAll(async () => {
   await startTestDb();
 });
@@ -46,13 +44,12 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await clearTestDb();
-  filesBefore = new Set(fs.readdirSync(UPLOADS_DIR));
+  // Payslip files live in GridFS (bucket "documents"), which clearTestDb does not empty.
+  await mongoose.connection.db.collection('documents.files').deleteMany({});
+  await mongoose.connection.db.collection('documents.chunks').deleteMany({});
 });
-afterEach(() => {
-  // Test cleanup — never leave uploaded test files behind.
-  for (const f of fs.readdirSync(UPLOADS_DIR)) if (!filesBefore.has(f)) fs.unlinkSync(`${UPLOADS_DIR}/${f}`);
-});
-const newFiles = () => fs.readdirSync(UPLOADS_DIR).filter((f) => !filesBefore.has(f));
+/** Stored payslip files (GridFS ids). */
+const newFiles = async () => (await mongoose.connection.db.collection('documents.files').find({}).toArray()).map((f) => String(f._id));
 
 describe('upload (HR/Admin)', () => {
   test('admin uploads a PDF payslip for an employee; it is stored privately and audited', async () => {
@@ -62,11 +59,11 @@ describe('upload (HR/Admin)', () => {
     expect(res.status).toBe(201);
     expect(res.body.data).toMatchObject({ documentType: 'PAYSLIP', payslipPeriod: PERIOD, status: 'APPROVED', employeeId: emp.employee._id.toString() });
     expect(res.body.data.storedFileName).toBeUndefined();
-    expect(newFiles()).toHaveLength(1);
+    expect(await newFiles()).toHaveLength(1);
     const audit = await AuditLog.findOne({ action: 'PAYSLIP_UPLOADED' });
     expect(audit.description).toBe('Uploaded September 2026 payslip for asha Test');
     // Not reachable through the public static folder.
-    expect((await request(app).get(`/uploads/documents/${newFiles()[0]}`)).status).toBe(404);
+    expect((await request(app).get(`/uploads/documents/${(await newFiles())[0]}`)).status).toBe(404);
   });
 
   test('an employee cannot upload payslips, either via the payslip route or the general document route', async () => {
@@ -75,7 +72,7 @@ describe('upload (HR/Admin)', () => {
     const viaDocs = await request(app).post('/api/documents').set(auth(emp.token)).field('documentType', 'PAYSLIP').attach('file', PDF_A, { filename: 'fake.pdf', contentType: 'application/pdf' });
     expect(viaDocs.status).toBe(400);
     expect(await ProfileDocument.countDocuments({})).toBe(0);
-    expect(newFiles()).toHaveLength(0);
+    expect(await newFiles()).toHaveLength(0);
   });
 
   test.each([
@@ -90,14 +87,14 @@ describe('upload (HR/Admin)', () => {
     expect(res.status).toBe(400);
     expect(res.body.message).toMatch(message);
     expect(await ProfileDocument.countDocuments({})).toBe(0);
-    expect(newFiles()).toHaveLength(0);
+    expect(await newFiles()).toHaveLength(0);
   });
 
   test('rejects an unknown employee', async () => {
     const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
     expect((await upload(admin.token, { employeeId: 'not-an-id' })).status).toBe(400);
     expect((await upload(admin.token, { employeeId: '64b000000000000000000000' })).status).toBe(400);
-    expect(newFiles()).toHaveLength(0);
+    expect(await newFiles()).toHaveLength(0);
   });
 
   test('a second upload for the same employee and month needs an explicit replace', async () => {
@@ -107,12 +104,12 @@ describe('upload (HR/Admin)', () => {
     const dup = await upload(admin.token, { employeeId: emp.employee._id, file: PDF_B });
     expect(dup.status).toBe(409);
     expect(await ProfileDocument.countDocuments({})).toBe(1);
-    expect(newFiles()).toHaveLength(1);
+    expect(await newFiles()).toHaveLength(1);
 
     const replaced = await upload(admin.token, { employeeId: emp.employee._id, file: PDF_B, replace: true });
     expect(replaced.status).toBe(200);
     expect(replaced.body.data._id).toBe(first.body.data._id);
-    expect(newFiles()).toHaveLength(1); // old file removed, new one kept
+    expect(await newFiles()).toHaveLength(1); // old file removed, new one kept
     expect((await download(emp.token, first.body.data._id)).body.equals(PDF_B)).toBe(true);
     expect(await AuditLog.countDocuments({ action: 'PAYSLIP_REPLACED' })).toBe(1);
   });

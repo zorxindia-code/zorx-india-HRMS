@@ -12,17 +12,20 @@ import { CardSkeleton } from '../../components/Skeleton.jsx';
 import { CreateEmployeeModal } from '../../features/employees/CreateEmployeeModal.jsx';
 import * as employeeService from '../../services/employeeService.js';
 import * as departmentService from '../../services/departmentService.js';
-import { formatDate, initials, isNotProvided, getProfileImageUrl } from '../../utils/formatters.js';
+import { formatDate, isNotProvided } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
+import { avatarView } from '../../utils/avatar.js';
 
 // Large card-header photo tile — visually distinct from the small circular
 // Avatar used elsewhere, but needs the same broken-image fallback behavior.
 function EmployeePhotoTile({ src, firstName, lastName }) {
   const [failed, setFailed] = useState(false);
-  const resolvedSrc = getProfileImageUrl(src);
+  useEffect(() => setFailed(false), [src]); // a new picture gets a fresh chance to load
+  const view = avatarView(src, { failed, firstName, lastName });
+  const resolvedSrc = view.type === 'image' ? view.url : '';
 
-  return resolvedSrc && !failed ? (
+  return view.type === 'image' ? (
     <img
       src={resolvedSrc}
       alt={`${firstName} ${lastName}`}
@@ -33,7 +36,7 @@ function EmployeePhotoTile({ src, firstName, lastName }) {
     />
   ) : (
     <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl bg-brand-100/90 border border-brand-200/80 text-brand-950 flex items-center justify-center text-3xl sm:text-4xl font-black shadow-xs">
-      {initials(firstName, lastName)}
+      {view.text}
     </div>
   );
 }
