@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
 import { ApiError } from '../utils/ApiError.js';
@@ -50,19 +51,52 @@ const destinationIn = (dir) => (req, file, cb) => {
   }
 };
 
-/**
- * Employee documents and payslips are kept on the server's disk. On Vercel there is
- * no lasting disk (see UPLOADS_ROOT), so a stored file would vanish within minutes
- * and its download would fail. Uploads are refused there — clearly, before the
- * file is read — until a persistent store is chosen (see docs/vercel-backend-migration.md).
- */
-export const isDocumentStorageAvailable = () => !isVercel();
+// ---------------------------------------------------------------------------
+// Employee documents and payslips: where the file itself is kept.
+//
+//  'blob' — Vercel Blob, PRIVATE store (every read and write needs the store's
+//           credentials; there is no public URL). Used whenever a store is
+//           configured: BLOB_READ_WRITE_TOKEN (works on Render and Vercel), or
+//           BLOB_STORE_ID with Vercel's OIDC token (Vercel only).
+//  'disk' — server/uploads/documents, as before. Render / local only, when no
+//           Blob store is configured.
+// Each ProfileDocument records its `storage` (missing = 'disk', i.e. every
+// record created before this change), so a file is always read back from where
+// it was written — on either platform, including after a rollback to Render.
+// Files are only ever served through the authenticated download route.
+// ---------------------------------------------------------------------------
+export const DOCUMENT_STORAGE = Object.freeze({ DISK: 'disk', BLOB: 'blob' });
+const BLOB_FOLDER = 'hrms/documents';
 
-export function requireDocumentStorage(req, res, next) {
-  if (isDocumentStorageAvailable()) return next();
+export const isBlobConfigured = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID);
+
+/** Where a new upload goes: 'blob', 'disk', or null (Vercel without a Blob store: uploads refused). */
+export function documentUploadTarget() {
+  if (isBlobConfigured()) return DOCUMENT_STORAGE.BLOB;
+  return isVercel() ? null : DOCUMENT_STORAGE.DISK;
+}
+
+export const isDocumentStorageAvailable = () => documentUploadTarget() !== null;
+
+function storageUnavailable() {
   const err = new ApiError(503, 'Document uploads are not available on this server yet. Please contact HR/Admin.');
   err.code = 'DOCUMENT_STORAGE_UNAVAILABLE';
-  return next(err);
+  return err;
+}
+
+/** Route guard: refuses an upload before its body is read when there is nowhere lasting to keep it. */
+export function requireDocumentStorage(req, res, next) {
+  return isDocumentStorageAvailable() ? next() : next(storageUnavailable());
+}
+
+// The Blob SDK is loaded on first use; tests replace it with an in-memory fake.
+let blobApi = null;
+async function blobClient() {
+  if (!blobApi) blobApi = await import('@vercel/blob');
+  return blobApi;
+}
+export function setBlobApiForTests(api) {
+  blobApi = api;
 }
 
 const ALLOWED_MIME_TYPES = {
@@ -71,9 +105,14 @@ const ALLOWED_MIME_TYPES = {
   'image/png': '.png',
 };
 
+// 4 MB everywhere: an upload passes through a Vercel Function, whose request body
+// limit is 4.5 MB including the multipart framing — and Render keeps the same
+// rule so the app behaves identically on both (and after a rollback).
+export const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024;
+
 const MAX_SIZE_BYTES = {
   [DOCUMENT_TYPE.PROFILE_PHOTO]: 2 * 1024 * 1024, // 2MB, image only
-  DEFAULT: 5 * 1024 * 1024, // 5MB
+  DEFAULT: MAX_DOCUMENT_BYTES,
 };
 
 const PROFILE_PHOTO_MIME_TYPES = new Set(['image/jpeg', 'image/png']);
@@ -82,13 +121,9 @@ function extensionFor(mimeType) {
   return ALLOWED_MIME_TYPES[mimeType] || '';
 }
 
-const storage = multer.diskStorage({
-  destination: destinationIn(UPLOADS_DIR),
-  filename: (req, file, cb) => {
-    const uniqueName = `${crypto.randomUUID()}${extensionFor(file.mimetype)}`;
-    cb(null, uniqueName);
-  },
-});
+// Held in memory (at most 4 MB) and written only once the request is valid —
+// a rejected upload never touches the disk or the Blob store.
+const memory = multer.memoryStorage();
 
 function fileFilter(req, file, cb) {
   const documentType = req.body?.documentType;
@@ -107,17 +142,17 @@ function fileFilter(req, file, cb) {
 }
 
 export const documentUpload = multer({
-  storage,
+  storage: memory,
   fileFilter,
-  limits: { fileSize: MAX_SIZE_BYTES.DEFAULT },
+  limits: { fileSize: MAX_SIZE_BYTES.DEFAULT, files: 1 },
 }).single('file');
 
-// Payslips: PDF only, same private directory, random names and 5MB limit as other documents.
+// Payslips: PDF only, same private storage, random names and 4MB limit as other documents.
 export const payslipUpload = multer({
-  storage,
+  storage: memory,
   fileFilter: (req, file, cb) =>
     file.mimetype === 'application/pdf' ? cb(null, true) : cb(ApiError.badRequest('Payslips must be PDF files.')),
-  limits: { fileSize: MAX_SIZE_BYTES.DEFAULT },
+  limits: { fileSize: MAX_SIZE_BYTES.DEFAULT, files: 1 },
 }).single('file');
 
 /** Enforces the per-document-type size limit after multer's generic limit has already passed. */
@@ -128,8 +163,65 @@ export function assertWithinSizeLimit(documentType, sizeBytes) {
   }
 }
 
+/**
+ * Keeps an uploaded file (multer memory file) permanently under a random name —
+ * never derived from the client's file name. Returns the fields to store on the
+ * ProfileDocument: { storage, storedFileName }.
+ */
+export async function storeDocumentFile(file) {
+  const target = documentUploadTarget();
+  if (!target) throw storageUnavailable();
+  const name = `${crypto.randomUUID()}${extensionFor(file.mimetype)}`;
+  if (target === DOCUMENT_STORAGE.BLOB) {
+    const pathname = `${BLOB_FOLDER}/${name}`;
+    const { put } = await blobClient();
+    await put(pathname, file.buffer, { access: 'private', contentType: file.mimetype, addRandomSuffix: false, allowOverwrite: false });
+    return { storage: DOCUMENT_STORAGE.BLOB, storedFileName: pathname };
+  }
+  await fs.promises.writeFile(path.join(ensureDir(UPLOADS_DIR), name), file.buffer, { flag: 'wx' });
+  return { storage: DOCUMENT_STORAGE.DISK, storedFileName: name };
+}
+
+const storageOf = (doc) => (doc?.storage === DOCUMENT_STORAGE.BLOB ? DOCUMENT_STORAGE.BLOB : DOCUMENT_STORAGE.DISK);
+
+/**
+ * A readable stream of a stored document's bytes, or null when the file no
+ * longer exists. Callers must authorize the request BEFORE calling this.
+ */
+export async function openStoredDocument(doc) {
+  if (storageOf(doc) === DOCUMENT_STORAGE.BLOB) {
+    // A Blob-stored file read on a server without the store's credentials (e.g.
+    // Render before BLOB_READ_WRITE_TOKEN is set there): a clear 503, not a 404.
+    if (!isBlobConfigured()) throw storageUnavailable();
+    const { get } = await blobClient();
+    const result = await get(doc.storedFileName, { access: 'private' });
+    if (!result || result.statusCode !== 200 || !result.stream) return null;
+    return Readable.fromWeb(result.stream);
+  }
+  const filePath = absolutePathFor(doc.storedFileName);
+  if (!fs.existsSync(filePath)) return null;
+  return fs.createReadStream(filePath);
+}
+
+/** Best-effort removal of a stored document's file (never throws, never blocks the response). */
+export async function deleteStoredDocument(doc) {
+  if (!doc?.storedFileName) return;
+  if (storageOf(doc) === DOCUMENT_STORAGE.BLOB) {
+    try {
+      if (!isBlobConfigured()) throw new Error('Blob store not configured');
+      const { del } = await blobClient();
+      await del(doc.storedFileName);
+    } catch (err) {
+      console.error(`[documents] could not delete a stored file: ${err.message}`);
+    }
+    return;
+  }
+  deleteStoredFile(doc.storedFileName);
+}
+
 export function absolutePathFor(storedFileName) {
-  return path.join(UPLOADS_DIR, storedFileName);
+  // basename: a stored name is always a plain file name; never resolve outside UPLOADS_DIR.
+  return path.join(UPLOADS_DIR, path.basename(storedFileName));
 }
 
 export function deleteStoredFile(storedFileName) {
@@ -137,6 +229,10 @@ export function deleteStoredFile(storedFileName) {
   fs.unlink(target, () => {}); // best-effort cleanup, never blocks the response
 }
 
+// ---------------------------------------------------------------------------
+// Profile pictures (Cloudinary is the permanent store; the disk file is a
+// temporary hop — or, on Render/local without Cloudinary, the store itself).
+// ---------------------------------------------------------------------------
 const PROFILE_PICTURE_MIME_TYPES = {
   'image/jpeg': '.jpg',
   'image/png': '.png',

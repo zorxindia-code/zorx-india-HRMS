@@ -1,4 +1,3 @@
-import fs from 'fs';
 import { ProfileDocument } from '../models/ProfileDocument.js';
 import { User } from '../models/User.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -6,7 +5,7 @@ import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAudit } from '../services/auditService.js';
 import { notify } from '../services/notificationService.js';
-import { assertWithinSizeLimit, absolutePathFor, deleteStoredFile } from '../services/fileStorageService.js';
+import { assertWithinSizeLimit, storeDocumentFile, openStoredDocument, deleteStoredDocument } from '../services/fileStorageService.js';
 import { DOCUMENT_TYPE, BACK_OFFICE_ROLES, NOTIFICATION_TYPE } from '../utils/constants.js';
 
 // Payslips share this storage but are managed only through payslipController.
@@ -28,27 +27,29 @@ export const uploadDocument = asyncHandler(async (req, res) => {
 
   const { documentType } = req.body;
   if (!Object.values(DOCUMENT_TYPE).includes(documentType) || documentType === DOCUMENT_TYPE.PAYSLIP) {
-    deleteStoredFile(req.file.filename);
     throw ApiError.badRequest('Invalid document type.');
   }
 
+  assertWithinSizeLimit(documentType, req.file.size);
+
+  // The file is written only now, after validation (private Blob store or disk).
+  const stored = await storeDocumentFile(req.file);
+  let document;
   try {
-    assertWithinSizeLimit(documentType, req.file.size);
+    document = await ProfileDocument.create({
+      employeeId,
+      uploadedBy: req.user._id,
+      documentType,
+      originalFileName: req.file.originalname,
+      ...stored,
+      mimeType: req.file.mimetype,
+      sizeBytes: req.file.size,
+      status: isBackOffice ? 'APPROVED' : 'PENDING',
+    });
   } catch (err) {
-    deleteStoredFile(req.file.filename);
+    await deleteStoredDocument(stored); // no record points at it
     throw err;
   }
-
-  const document = await ProfileDocument.create({
-    employeeId,
-    uploadedBy: req.user._id,
-    documentType,
-    originalFileName: req.file.originalname,
-    storedFileName: req.file.filename,
-    mimeType: req.file.mimetype,
-    sizeBytes: req.file.size,
-    status: isBackOffice ? 'APPROVED' : 'PENDING',
-  });
 
   if (!isBackOffice) {
     const backOfficeUsers = await User.find({ role: { $in: BACK_OFFICE_ROLES }, status: 'ACTIVE' });
@@ -181,12 +182,20 @@ export const downloadDocument = asyncHandler(async (req, res) => {
     throw ApiError.forbidden('You do not have permission to access this document.');
   }
 
-  const filePath = absolutePathFor(document.storedFileName);
-  if (!fs.existsSync(filePath)) {
+  // Authorized above; only now is the file opened (private Blob store or disk).
+  const stream = await openStoredDocument(document);
+  if (!stream) {
     throw ApiError.notFound('The document file could not be found.');
   }
 
   res.setHeader('Content-Type', document.mimeType);
   res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(document.originalFileName)}"`);
-  fs.createReadStream(filePath).pipe(res);
+  stream.on('error', (err) => {
+    console.error(`[documents] download failed: ${err.message}`);
+    if (!res.headersSent) {
+      res.removeHeader('Content-Disposition');
+      res.status(502).json({ success: false, message: 'The document could not be read right now. Please try again.' });
+    } else res.destroy(err);
+  });
+  stream.pipe(res);
 });

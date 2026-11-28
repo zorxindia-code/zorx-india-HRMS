@@ -11,7 +11,8 @@ import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import { PROFILE_PICTURES_DIR } from './services/fileStorageService.js';
 import { createApiLimiter } from './middleware/apiRateLimit.js';
 import { isAllowedOrigin } from './utils/origins.js';
-import { deploymentInfo } from './config/runtime.js';
+import { deploymentInfo, isVercel } from './config/runtime.js';
+import { vercelClientIp, VERCEL_TRUST_PROXY } from './middleware/clientIp.js';
 import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 
@@ -67,7 +68,13 @@ export function createApp({ dbReady = null, ensureDb = null } = {}) {
   // stored profile picture links.
   // It also decides which X-Forwarded-For entry becomes req.ip, which Company
   // Wi-Fi attendance relies on — set TRUST_PROXY to match the real proxy chain.
-  app.set('trust proxy', parseTrustProxy(env.attendanceNetwork.trustProxy));
+  if (isVercel()) {
+    // Vercel: client IP from Vercel's own header only (middleware/clientIp.js).
+    app.set('trust proxy', VERCEL_TRUST_PROXY);
+    app.use(vercelClientIp);
+  } else {
+    app.set('trust proxy', parseTrustProxy(env.attendanceNetwork.trustProxy));
+  }
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(

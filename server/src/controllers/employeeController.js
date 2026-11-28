@@ -208,7 +208,10 @@ export const uploadProfilePicture = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('No image was uploaded.');
   }
 
-  const employee = await Employee.findById(req.params.id);
+  // HR route: /employees/:id/profile-picture. Self-service route (/me/profile-picture):
+  // no :id — always and only the signed-in employee's own record.
+  const targetId = req.params.id ?? req.user.employeeId?._id;
+  const employee = targetId ? await Employee.findById(targetId) : null;
   if (!employee) {
     deleteProfilePicture(req.file.filename);
     throw ApiError.notFound('Employee not found.');

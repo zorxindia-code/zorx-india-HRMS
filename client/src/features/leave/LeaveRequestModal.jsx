@@ -10,6 +10,7 @@ import { getErrorMessage } from '../../services/apiClient.js';
 import { countDaysInclusive } from '../../utils/calendarDate.js';
 import { formatDate } from '../../utils/formatters.js';
 import { formatLeaveDays, accruedAvailable, renewalText, ACCRUING_TYPES } from './leaveFormat.js';
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LABEL } from '../../utils/uploadLimits.js';
 
 const LEAVE_OPTIONS = [
   { type: 'CASUAL', label: 'Casual Leave' },
@@ -50,7 +51,7 @@ function Segmented({ label, name, options, value, onChange }) {
     </fieldset>
   );
 }
-const MAX_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_SIZE_BYTES = MAX_DOCUMENT_BYTES;
 
 const ymd = (value) => (value ? new Date(value).toISOString().slice(0, 10) : '');
 const monthLabel = (value) => formatDate(value, { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -131,7 +132,7 @@ export function LeaveRequestModal({ open, onClose, initialDate, initialHalfDaySe
       return;
     }
     if (selected.size > MAX_SIZE_BYTES) {
-      setFileError('File size exceeds the allowed limit of 5MB.');
+      setFileError(`File size exceeds the allowed limit of ${MAX_DOCUMENT_LABEL}.`);
       return;
     }
     setFile(selected);
@@ -299,7 +300,7 @@ export function LeaveRequestModal({ open, onClose, initialDate, initialHalfDaySe
               </div>
             )}
             {fileError && <p className="text-xs text-red-600 mt-1.5">{fileError}</p>}
-            <p className="text-xs text-slate-400 mt-1.5">PDF, JPG or PNG · Max 5MB · Optional</p>
+            <p className="text-xs text-slate-400 mt-1.5">PDF, JPG or PNG · Max {MAX_DOCUMENT_LABEL} · Optional</p>
           </div>
         )}
 

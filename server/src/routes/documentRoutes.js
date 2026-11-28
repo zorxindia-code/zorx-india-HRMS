@@ -3,7 +3,7 @@ import * as documentController from '../controllers/documentController.js';
 import * as payslipController from '../controllers/payslipController.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
-import { documentUpload, payslipUpload, requireDocumentStorage } from '../services/fileStorageService.js';
+import { documentUpload, payslipUpload, requireDocumentStorage, MAX_DOCUMENT_BYTES } from '../services/fileStorageService.js';
 import { ApiError } from '../utils/ApiError.js';
 import { blockVirtualUserWrite } from '../utils/virtualTestUser.js';
 import { BACK_OFFICE_ROLES } from '../utils/constants.js';
@@ -19,14 +19,14 @@ function withUploadErrors(upload) {
   return (req, res, next) => upload(req, res, (err) => {
     if (err) {
       if (err instanceof ApiError) return next(err);
-      if (err.code === 'LIMIT_FILE_SIZE') return next(ApiError.badRequest('File size exceeds the allowed limit.'));
+      if (err.code === 'LIMIT_FILE_SIZE') return next(ApiError.badRequest(`File size exceeds the allowed limit of ${MAX_DOCUMENT_BYTES / (1024 * 1024)}MB.`));
       return next(ApiError.badRequest(err.message || 'Could not process the uploaded file.'));
     }
     next();
   });
 }
 
-// requireDocumentStorage: refused (503) where the server has no lasting disk (Vercel) — see fileStorageService.
+// requireDocumentStorage: refused (503) only where nothing lasting is configured (Vercel without a Blob store) — see fileStorageService.
 router.post('/', blockVirtualUserWrite, requireDocumentStorage, handleUpload, documentController.uploadDocument);
 router.get('/me', documentController.listMyDocuments);
 // Payslips: employees read only their own; only back office can list all or upload.

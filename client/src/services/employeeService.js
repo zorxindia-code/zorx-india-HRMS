@@ -44,6 +44,16 @@ export async function uploadProfilePicture(id, file) {
   return data.data;
 }
 
+/** Employee self-service: replace the signed-in employee's own profile picture. */
+export async function uploadMyProfilePicture(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  const { data } = await apiClient.post('/employees/me/profile-picture', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data.data;
+}
+
 export async function getMyProfile() {
   const { data } = await apiClient.get('/employees/me/profile');
   return data.data;

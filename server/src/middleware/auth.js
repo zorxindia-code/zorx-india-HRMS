@@ -5,6 +5,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { User } from '../models/User.js';
 import { Employee } from '../models/Employee.js';
+import { AuthSession } from '../models/AuthSession.js';
 import { USER_STATUS } from '../utils/constants.js';
 import { isVirtualTestUserEnabled, buildVirtualUser, VIRTUAL_USER_ID } from '../utils/virtualTestUser.js';
 import { getCachedPrincipal, setCachedPrincipal, principalCacheGeneration } from '../services/principalCache.js';
@@ -105,6 +106,18 @@ export function assertPrincipalUsable(user, iat) {
   }
 }
 
+/**
+ * Is the session an access token belongs to still signed in? Checked on EVERY
+ * request (never cached), so signing out one device, "sign out everywhere", a
+ * refresh-token reuse alarm or deactivation stops that session's access token at
+ * once on every server instance — not only when it expires (up to 15 minutes).
+ */
+export async function isSessionLive(sessionId, userId, now = new Date()) {
+  if (!mongoose.isValidObjectId(sessionId)) return false;
+  const session = await AuthSession.findById(sessionId).select('userId revokedAt expiresAt').lean();
+  return Boolean(session && !session.revokedAt && session.expiresAt > now && String(session.userId) === String(userId));
+}
+
 const FIRST_LOGIN_ALLOWED = new Set(['/api/auth/me', '/api/auth/change-password', '/api/auth/logout', '/api/auth/logout-all']);
 
 export const requireAuth = asyncHandler(async (req, res, next) => {
@@ -129,8 +142,12 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
     return next();
   }
 
-  const user = await loadPrincipal(payload.sub);
+  // Account and (for session-bound tokens) session read in parallel: one round trip.
+  const [user, sessionLive] = await Promise.all([loadPrincipal(payload.sub), payload.sid ? isSessionLive(payload.sid, payload.sub) : true]);
   assertPrincipalUsable(user, payload.iat);
+  if (!sessionLive) {
+    throw ApiError.unauthorized('You were signed out. Please log in again.', 'SESSION_INVALID');
+  }
 
   if (user.mustChangePassword) {
     // Exactly these endpoints (a substring match let e.g. /attendance/me/today through).

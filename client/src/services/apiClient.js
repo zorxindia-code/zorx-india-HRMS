@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { beginSave, endSave } from '../pwa/updateGuard.js';
 import { ensureAccessToken, renewAccessToken, clearSession } from './session.js';
+import { TOO_LARGE_MESSAGE } from '../utils/uploadLimits.js';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -105,5 +106,6 @@ export function getErrorMessage(error, fallback = 'Something went wrong. Please 
   if (data?.details?.formErrors && Array.isArray(data.details.formErrors) && data.details.formErrors.length > 0) {
     return data.details.formErrors.join('. ');
   }
+  if (!data?.message && error?.response?.status === 413) return TOO_LARGE_MESSAGE;
   return data?.message || fallback;
 }

@@ -59,7 +59,7 @@ export function Profile() {
         </div>
       </div>
 
-      <ProfileSummaryCard profile={profile} />
+      <ProfileSummaryCard profile={profile} onPhotoUpdated={(employee) => setProfile((p) => ({ ...p, profileImage: employee?.profileImage ?? p.profileImage }))} />
 
       <Tabs tabs={TABS} active={activeTab} onChange={setActiveTab} />
 

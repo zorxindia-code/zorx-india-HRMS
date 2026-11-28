@@ -5,13 +5,13 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAudit } from '../services/auditService.js';
-import { deleteStoredFile } from '../services/fileStorageService.js';
+import { storeDocumentFile, deleteStoredDocument } from '../services/fileStorageService.js';
 import { DOCUMENT_TYPE } from '../utils/constants.js';
 
 // Payslips are ProfileDocuments of type PAYSLIP: same private storage and the same
-// owner-or-back-office download route (GET /documents/:id/download). The stored
-// filename is never sent to clients.
-const PUBLIC_FIELDS = '-storedFileName';
+// owner-or-back-office download route (GET /documents/:id/download). Where and
+// under which name the file is stored is never sent to clients.
+const PUBLIC_FIELDS = '-storedFileName -storage';
 const PERIOD_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 function currentPeriodIST() {
@@ -64,22 +64,24 @@ export const listPayslips = asyncHandler(async (req, res) => {
  */
 export const uploadPayslip = asyncHandler(async (req, res) => {
   if (!req.file) throw ApiError.badRequest('Please choose a PDF payslip to upload.');
+  const { employeeId, period } = req.body;
+  const replace = req.body.replace === 'true';
+  if (!mongoose.isValidObjectId(employeeId)) throw ApiError.badRequest('Please select an employee.');
+  if (!PERIOD_RE.test(period || '')) throw ApiError.badRequest('Please select the payslip month and year.');
+  if (period > currentPeriodIST()) throw ApiError.badRequest('Payslips cannot be uploaded for a future month.');
+
+  const employee = await Employee.findById(employeeId).select('firstName lastName');
+  if (!employee) throw ApiError.badRequest('The selected employee could not be found.');
+
+  // Written only after validation (private Blob store or disk).
+  const stored = await storeDocumentFile(req.file);
   let kept = false; // once a record points at the new file, it must never be deleted
 
   try {
-    const { employeeId, period } = req.body;
-    const replace = req.body.replace === 'true';
-    if (!mongoose.isValidObjectId(employeeId)) throw ApiError.badRequest('Please select an employee.');
-    if (!PERIOD_RE.test(period || '')) throw ApiError.badRequest('Please select the payslip month and year.');
-    if (period > currentPeriodIST()) throw ApiError.badRequest('Payslips cannot be uploaded for a future month.');
-
-    const employee = await Employee.findById(employeeId).select('firstName lastName');
-    if (!employee) throw ApiError.badRequest('The selected employee could not be found.');
-
     const fileFields = {
       uploadedBy: req.user._id,
       originalFileName: req.file.originalname,
-      storedFileName: req.file.filename,
+      ...stored,
       mimeType: req.file.mimetype,
       sizeBytes: req.file.size,
       status: 'APPROVED',
@@ -98,7 +100,7 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
     } else {
       payslip = await ProfileDocument.findOneAndUpdate({ _id: existing._id }, { $set: fileFields }, { new: true });
       kept = true;
-      deleteStoredFile(existing.storedFileName);
+      await deleteStoredDocument(existing); // the replaced file, from wherever it was stored
     }
 
     const name = `${employee.firstName} ${employee.lastName || ''}`.trim();
@@ -112,9 +114,10 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
 
     const data = payslip.toObject();
     delete data.storedFileName;
+    delete data.storage;
     sendSuccess(res, { statusCode: existing ? 200 : 201, message: existing ? 'Payslip replaced.' : 'Payslip uploaded.', data });
   } catch (err) {
-    if (!kept) deleteStoredFile(req.file.filename);
+    if (!kept) await deleteStoredDocument(stored);
     throw err;
   }
 });

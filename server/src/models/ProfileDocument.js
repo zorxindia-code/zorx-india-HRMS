@@ -7,7 +7,10 @@ const profileDocumentSchema = new mongoose.Schema(
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     documentType: { type: String, enum: Object.values(DOCUMENT_TYPE), required: true },
     originalFileName: { type: String, required: true },
-    // Filename on disk under the private uploads directory — never exposed directly to clients.
+    // Where the file is kept: 'blob' (private Vercel Blob store) or 'disk' (server
+    // uploads directory). Missing = 'disk' — every record created before Blob existed.
+    storage: { type: String, enum: ['disk', 'blob'] },
+    // File name on disk, or the pathname in the private Blob store — never a public URL.
     storedFileName: { type: String, required: true },
     mimeType: { type: String, required: true },
     sizeBytes: { type: Number, required: true },

@@ -12,6 +12,7 @@ import {
 import { profilePictureUpload } from '../services/fileStorageService.js';
 import { ApiError } from '../utils/ApiError.js';
 import { BACK_OFFICE_ROLES } from '../utils/constants.js';
+import { blockVirtualUserWrite } from '../utils/virtualTestUser.js';
 
 const router = Router();
 
@@ -30,6 +31,9 @@ function handleProfilePictureUpload(req, res, next) {
 
 router.get('/me/profile', employeeController.getMyProfile);
 router.patch('/me/profile', validateBody(updateOwnProfileSchema), employeeController.updateMyProfile);
+// Self-service: an employee replaces their OWN picture (e.g. a legacy picture that no
+// longer loads). Same checks and storage as HR's upload below; must stay above /:id.
+router.post('/me/profile-picture', blockVirtualUserWrite, handleProfilePictureUpload, employeeController.uploadProfilePicture);
 
 router.get('/', requireRole(...BACK_OFFICE_ROLES), employeeController.listEmployees);
 router.post('/', requireRole(...BACK_OFFICE_ROLES), validateBody(createEmployeeSchema), employeeController.createEmployee);

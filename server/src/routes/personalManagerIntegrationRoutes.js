@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { sharedLimiterOptions } from '../middleware/mongoRateLimitStore.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/ApiError.js';
 import { env } from '../config/env.js';
@@ -12,6 +13,7 @@ const router = Router();
 
 router.use(
   rateLimit({
+    ...sharedLimiterOptions('integration-pm'),
     windowMs: 15 * 60 * 1000,
     limit: 120,
     skip: () => env.nodeEnv === 'test',

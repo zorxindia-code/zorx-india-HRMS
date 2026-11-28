@@ -11,6 +11,7 @@ import {
   resetPasswordSchema,
 } from '../validators/authValidators.js';
 import rateLimit from 'express-rate-limit';
+import { sharedLimiterOptions } from '../middleware/mongoRateLimitStore.js';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/ApiError.js';
 import { isAllowedOrigin } from '../utils/origins.js';
@@ -36,7 +37,9 @@ function requireAppRequest(req, res, next) {
 
 const isProduction = env.nodeEnv === 'production';
 
+// Counted in MongoDB (shared by every server instance), not per process — see mongoRateLimitStore.js.
 const loginLimiter = rateLimit({
+  ...sharedLimiterOptions('login'),
   windowMs: 15 * 60 * 1000,
   limit: isProduction ? 20 : 1000,
   skip: () => !isProduction,
@@ -46,6 +49,7 @@ const loginLimiter = rateLimit({
 });
 
 const signupLimiter = rateLimit({
+  ...sharedLimiterOptions('signup'),
   windowMs: 60 * 60 * 1000,
   limit: isProduction ? 10 : 1000,
   skip: () => !isProduction,

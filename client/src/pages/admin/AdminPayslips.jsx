@@ -12,8 +12,9 @@ import { formatDateTime } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
 import { payslipPeriodLabel, currentPayslipPeriod, PAYSLIP_MONTHS } from '../../features/payslips/payslipFormat.js';
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LABEL } from '../../utils/uploadLimits.js';
 
-const MAX_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_SIZE_BYTES = MAX_DOCUMENT_BYTES;
 const employeeName = (e) => `${e?.firstName || ''} ${e?.lastName || ''}`.trim() || '—';
 
 const CURRENT = currentPayslipPeriod();
@@ -68,7 +69,7 @@ export function AdminPayslips() {
     }
     if (selected && selected.size > MAX_SIZE_BYTES) {
       setFile(null);
-      setFormError('File size exceeds the allowed limit of 5MB.');
+      setFormError(`File size exceeds the allowed limit of ${MAX_DOCUMENT_LABEL}.`);
       return;
     }
     setFile(selected);
@@ -196,7 +197,7 @@ export function AdminPayslips() {
           </Button>
         </form>
         {formError && <p className="mt-3 text-sm font-medium text-red-600" role="alert">{formError}</p>}
-        <p className="mt-3 text-xs text-slate-400">PDF only · Max 5MB · One payslip per employee per month</p>
+        <p className="mt-3 text-xs text-slate-400">PDF only · Max {MAX_DOCUMENT_LABEL} · One payslip per employee per month</p>
       </Card>
 
       <Card padded={false} className="p-5">

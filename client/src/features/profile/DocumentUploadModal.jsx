@@ -6,6 +6,7 @@ import { Select } from '../../components/Input.jsx';
 import * as documentService from '../../services/documentService.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LABEL, MAX_PROFILE_PHOTO_BYTES, MAX_PROFILE_PHOTO_LABEL } from '../../utils/uploadLimits.js';
 
 const DOCUMENT_TYPES = [
   { value: 'ID_PROOF', label: 'ID Proof' },
@@ -17,8 +18,8 @@ const DOCUMENT_TYPES = [
 
 const ALLOWED_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 const MAX_SIZE_BYTES = {
-  PROFILE_PHOTO: 2 * 1024 * 1024,
-  DEFAULT: 5 * 1024 * 1024,
+  PROFILE_PHOTO: MAX_PROFILE_PHOTO_BYTES,
+  DEFAULT: MAX_DOCUMENT_BYTES,
 };
 
 export function DocumentUploadModal({ open, onClose, onUploaded }) {
@@ -100,7 +101,7 @@ export function DocumentUploadModal({ open, onClose, onUploaded }) {
             <UploadCloud size={26} className="text-slate-400" />
             <span className="text-sm font-semibold text-slate-600">{file ? file.name : 'Click to choose a file'}</span>
             <span className="text-xs text-slate-400">
-              PDF, JPG or PNG · Max {documentType === 'PROFILE_PHOTO' ? '2MB' : '5MB'}
+              PDF, JPG or PNG · Max {documentType === 'PROFILE_PHOTO' ? MAX_PROFILE_PHOTO_LABEL : MAX_DOCUMENT_LABEL}
             </span>
             <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={handleFileChange} />
           </label>

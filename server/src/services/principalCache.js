@@ -18,10 +18,16 @@
 const DEFAULT_TTL_MS = 15_000;
 const MAX_ENTRIES = 500;
 
+// Off by default on Vercel: several instances each hold their own cache, and a
+// write on one instance clears only that instance's — so another could keep
+// accepting a deactivated account or a removed permission for up to the TTL. With
+// the database in the same region a fresh read costs a few milliseconds.
+// Render (one instance, every in-app write clears it) keeps the 15 s default.
 const ttlMs = () => {
   const raw = process.env.PRINCIPAL_CACHE_MS;
   if (raw !== undefined && raw !== '') return Math.max(0, Number(raw) || 0);
-  return process.env.NODE_ENV === 'test' ? 0 : DEFAULT_TTL_MS;
+  if (process.env.NODE_ENV === 'test' || process.env.VERCEL) return 0;
+  return DEFAULT_TTL_MS;
 };
 
 let generation = 0;
