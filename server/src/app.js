@@ -11,10 +11,18 @@ import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import { PROFILE_PICTURES_DIR } from './services/fileStorageService.js';
 import { createApiLimiter } from './middleware/apiRateLimit.js';
 import { isAllowedOrigin } from './utils/origins.js';
+import { deploymentInfo } from './config/runtime.js';
 import { readFileSync } from 'node:fs';
 import crypto from 'node:crypto';
 
-const SERVER_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+// Informational only — never allowed to stop the API from starting (e.g. a bundle without package.json).
+const SERVER_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  } catch {
+    return process.env.npm_package_version || null;
+  }
+})();
 const STARTED_AT = new Date().toISOString();
 
 /** "1" → 1 (hop count), "true"/"false" → boolean, anything else → Express trust string (e.g. "loopback, 10.0.0.0/8"). */
@@ -26,13 +34,32 @@ function parseTrustProxy(value) {
 }
 
 /**
- * `dbReady` (server.js): a promise for the MongoDB connection. Until it resolves,
- * API requests wait for it (up to DB_WAIT_MS) instead of failing; health checks
- * and the version endpoint never wait.
+ * Database readiness — health checks and the version endpoint never wait for it.
+ * `dbReady` (Render, server.js): a promise for the connection opened at start-up.
+ * `ensureDb` (Vercel, serverless.js): called per request; returns null when the
+ * instance is already connected (no extra work), otherwise a promise — it
+ * connects on the first request of an instance, shares one attempt between
+ * concurrent requests, and retries after a failure.
+ * Either way API requests wait (up to DB_WAIT_MS) instead of failing, then get
+ * 503 SERVER_STARTING (with Retry-After) — the response the app already handles.
  */
 const DB_WAIT_MS = 30_000;
 
-export function createApp({ dbReady = null } = {}) {
+function waitForDatabase(promise, res, next) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('db wait timeout')), DB_WAIT_MS);
+  });
+  Promise.race([promise, timeout])
+    .then(() => next())
+    .catch(() => {
+      res.setHeader('Retry-After', '5');
+      res.status(503).json({ success: false, code: 'SERVER_STARTING', message: 'The server is starting up. Please try again in a moment.' });
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+export function createApp({ dbReady = null, ensureDb = null } = {}) {
   const app = express();
 
   // Render (and most PaaS hosts) terminate TLS at a reverse proxy — without this,
@@ -59,8 +86,8 @@ export function createApp({ dbReady = null } = {}) {
     // Timing instrumentation: total server time per API call, shown in the browser's
     // DevTools (Network → Timing) as "app" — no effect on the response body.
     const started = process.hrtime.bigint();
-    // Request id for tracing one call through Cloudflare → Render logs (Cloudflare's ray id when present).
-    req.id = req.get('cf-ray') || crypto.randomUUID();
+    // Request id for tracing one call through the logs: Cloudflare's ray id (Render), Vercel's request id, or a new one.
+    req.id = req.get('cf-ray') || req.get('x-vercel-id') || crypto.randomUUID();
     res.setHeader('X-Request-Id', req.id);
     const json = res.json.bind(res);
     res.json = (body) => {
@@ -92,33 +119,30 @@ export function createApp({ dbReady = null } = {}) {
     res.json({ success: true, status: 'ok', message: 'ZORX INDIA API is running.' });
   });
 
-  // Deployment fingerprint (no secrets): which commit this backend runs. Render sets
-  // RENDER_GIT_COMMIT on every deploy; GIT_COMMIT can be set elsewhere.
+  // Deployment fingerprint (no secrets): which commit this backend runs and on which
+  // platform (Render sets RENDER_GIT_*, Vercel VERCEL_GIT_*; GIT_COMMIT elsewhere).
+  // `platform` tells after the DNS cut-over which host answered api.zorxindia.online.
   app.get('/api/version', (req, res) => {
-    const commit = process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || null;
-    res.json({ success: true, version: SERVER_VERSION, commit: commit ? commit.slice(0, 7) : null, branch: process.env.RENDER_GIT_BRANCH || null, startedAt: STARTED_AT });
+    const { commit, branch, platform } = deploymentInfo();
+    res.json({ success: true, version: SERVER_VERSION, commit, branch, platform, startedAt: STARTED_AT });
   });
 
   // Profile pictures only — intentionally public (rendered as <img> across the
   // app), unlike the private/authenticated employee document downloads.
   app.use('/uploads/profile-pictures', express.static(PROFILE_PICTURES_DIR, { maxAge: '7d' }));
 
-  if (dbReady) {
+  if (ensureDb) {
+    app.use('/api', (req, res, next) => {
+      const pending = ensureDb();
+      if (!pending) return next();
+      waitForDatabase(pending, res, next);
+    });
+  } else if (dbReady) {
     let connected = false;
     dbReady.then(() => (connected = true), () => {});
     app.use('/api', (req, res, next) => {
       if (connected) return next();
-      let timer;
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('db wait timeout')), DB_WAIT_MS);
-      });
-      Promise.race([dbReady, timeout])
-        .then(() => next())
-        .catch(() => {
-          res.setHeader('Retry-After', '5');
-          res.status(503).json({ success: false, code: 'SERVER_STARTING', message: 'The server is starting up. Please try again in a moment.' });
-        })
-        .finally(() => clearTimeout(timer));
+      waitForDatabase(dbReady, res, next);
     });
   }
 

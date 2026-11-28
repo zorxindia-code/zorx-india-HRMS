@@ -1,25 +1,69 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
 import { ApiError } from '../utils/ApiError.js';
 import { DOCUMENT_TYPE } from '../utils/constants.js';
+import { isVercel } from '../config/runtime.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Render / local: server/uploads (as before). Vercel: the deployment filesystem is
+// read-only and only /tmp is writable — and /tmp belongs to one instance and is
+// gone when it stops — so it is used only for files that leave at once (profile
+// pictures on their way to Cloudinary), never as permanent storage.
+export const UPLOADS_ROOT = isVercel() ? path.join(os.tmpdir(), 'zorx-uploads') : path.join(__dirname, '..', '..', 'uploads');
+
 // Private, non-public directory — files are only ever served through the
 // authenticated download route, never via express.static or a public URL.
-export const UPLOADS_DIR = path.join(__dirname, '..', '..', 'uploads', 'documents');
-
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+export const UPLOADS_DIR = path.join(UPLOADS_ROOT, 'documents');
 
 // Profile pictures are the one upload type meant to be publicly viewable (they're
 // rendered as plain <img> tags across the app), so — unlike UPLOADS_DIR above —
 // this directory is served directly via express.static in app.js.
-export const PROFILE_PICTURES_DIR = path.join(__dirname, '..', '..', 'uploads', 'profile-pictures');
+export const PROFILE_PICTURES_DIR = path.join(UPLOADS_ROOT, 'profile-pictures');
 
-fs.mkdirSync(PROFILE_PICTURES_DIR, { recursive: true });
+/** Creates `dir` if needed. Called when a file is about to be written, so a read-only disk can never stop the API from starting. */
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+if (!isVercel()) {
+  // Same start-up behaviour as before on Render / local; a failure here is logged, not fatal.
+  for (const dir of [UPLOADS_DIR, PROFILE_PICTURES_DIR]) {
+    try {
+      ensureDir(dir);
+    } catch (err) {
+      console.error(`[uploads] could not create ${dir}: ${err.message}`);
+    }
+  }
+}
+
+const destinationIn = (dir) => (req, file, cb) => {
+  try {
+    cb(null, ensureDir(dir));
+  } catch (err) {
+    cb(err);
+  }
+};
+
+/**
+ * Employee documents and payslips are kept on the server's disk. On Vercel there is
+ * no lasting disk (see UPLOADS_ROOT), so a stored file would vanish within minutes
+ * and its download would fail. Uploads are refused there — clearly, before the
+ * file is read — until a persistent store is chosen (see docs/vercel-backend-migration.md).
+ */
+export const isDocumentStorageAvailable = () => !isVercel();
+
+export function requireDocumentStorage(req, res, next) {
+  if (isDocumentStorageAvailable()) return next();
+  const err = new ApiError(503, 'Document uploads are not available on this server yet. Please contact HR/Admin.');
+  err.code = 'DOCUMENT_STORAGE_UNAVAILABLE';
+  return next(err);
+}
 
 const ALLOWED_MIME_TYPES = {
   'application/pdf': '.pdf',
@@ -39,7 +83,7 @@ function extensionFor(mimeType) {
 }
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, UPLOADS_DIR),
+  destination: destinationIn(UPLOADS_DIR),
   filename: (req, file, cb) => {
     const uniqueName = `${crypto.randomUUID()}${extensionFor(file.mimetype)}`;
     cb(null, uniqueName);
@@ -102,7 +146,7 @@ const PROFILE_PICTURE_MIME_TYPES = {
 const MAX_PROFILE_PICTURE_BYTES = 2 * 1024 * 1024; // 2MB, matches the existing PROFILE_PHOTO document-type limit
 
 const profilePictureStorage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, PROFILE_PICTURES_DIR),
+  destination: destinationIn(PROFILE_PICTURES_DIR),
   // Random UUID filename — never derived from the client-supplied name — rules
   // out path traversal and filename collisions/overwrites entirely.
   filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}${PROFILE_PICTURE_MIME_TYPES[file.mimetype] || ''}`),

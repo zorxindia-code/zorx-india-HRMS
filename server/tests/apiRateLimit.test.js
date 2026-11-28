@@ -67,6 +67,23 @@ test('GET /api/version reports the running build (no secrets)', async () => {
   const res = await request(createApp()).get('/api/version');
   expect(res.status).toBe(200);
   expect(res.body).toMatchObject({ success: true, version: expect.any(String), commit: '0a65051' });
-  expect(Object.keys(res.body).sort()).toEqual(['branch', 'commit', 'startedAt', 'success', 'version']);
+  expect(Object.keys(res.body).sort()).toEqual(['branch', 'commit', 'platform', 'startedAt', 'success', 'version']);
   delete process.env.RENDER_GIT_COMMIT;
+});
+
+test('GET /api/version on Vercel reports the Vercel commit, branch and platform', async () => {
+  const saved = { VERCEL: process.env.VERCEL, sha: process.env.VERCEL_GIT_COMMIT_SHA, ref: process.env.VERCEL_GIT_COMMIT_REF };
+  process.env.VERCEL = '1';
+  process.env.VERCEL_GIT_COMMIT_SHA = 'b1c2d3e4f5a6b7c8d9e0';
+  process.env.VERCEL_GIT_COMMIT_REF = 'infra/vercel-backend-migration';
+  try {
+    const { createApp } = await import('../src/app.js');
+    const res = await request(createApp()).get('/api/version');
+    expect(res.body).toMatchObject({ success: true, commit: 'b1c2d3e', branch: 'infra/vercel-backend-migration', platform: 'vercel' });
+  } finally {
+    for (const [k, v] of [['VERCEL', saved.VERCEL], ['VERCEL_GIT_COMMIT_SHA', saved.sha], ['VERCEL_GIT_COMMIT_REF', saved.ref]]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });

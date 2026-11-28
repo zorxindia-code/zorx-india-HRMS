@@ -1,21 +1,112 @@
 import mongoose from 'mongoose';
 import { env } from './env.js';
+import { isVercel } from './runtime.js';
 import * as models from '../models/index.js';
+
+const positiveInt = (name) => {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : undefined;
+};
+
+/**
+ * Connection options. On Render nothing changes unless a variable is set (driver
+ * defaults, as before). On Vercel many short-lived function instances may each
+ * hold a pool, so the defaults are small and idle connections are closed quickly
+ * (attachDatabasePool in serverless.js keeps the instance alive until they are),
+ * and a missing database fails within seconds instead of 30.
+ *  MONGO_MAX_POOL_SIZE                 default 10 on Vercel (driver: 100)
+ *  MONGO_MAX_IDLE_TIME_MS              default 10000 on Vercel (driver: 0 = never)
+ *  MONGO_SERVER_SELECTION_TIMEOUT_MS   default 10000 on Vercel (driver: 30000)
+ *  MONGO_AUTO_INDEX                    "true"/"false"; default false on Vercel, true elsewhere.
+ *                                      Also governs autoCreate (one createCollection per model at
+ *                                      connect): collections already exist, and MongoDB creates a
+ *                                      missing one on first write (no capped/time-series collections here).
+ */
+export function connectionOptions(onVercel = isVercel()) {
+  const options = { dbName: env.mongoDb };
+  const maxPoolSize = positiveInt('MONGO_MAX_POOL_SIZE') ?? (onVercel ? 10 : undefined);
+  const maxIdleTimeMS = positiveInt('MONGO_MAX_IDLE_TIME_MS') ?? (onVercel ? 10_000 : undefined);
+  const serverSelectionTimeoutMS = positiveInt('MONGO_SERVER_SELECTION_TIMEOUT_MS') ?? (onVercel ? 10_000 : undefined);
+  if (maxPoolSize !== undefined) options.maxPoolSize = Math.max(1, maxPoolSize);
+  if (maxIdleTimeMS !== undefined) options.maxIdleTimeMS = maxIdleTimeMS;
+  if (serverSelectionTimeoutMS !== undefined) options.serverSelectionTimeoutMS = serverSelectionTimeoutMS;
+  // Index builds on every cold start (one createIndex per schema index) are skipped
+  // on Vercel; production already has every index — `npm run db:indexes` checks it,
+  // `npm run db:indexes -- --apply` creates only missing ones (never drops).
+  const autoIndex = process.env.MONGO_AUTO_INDEX;
+  if (autoIndex === 'true' || autoIndex === 'false') {
+    options.autoIndex = autoIndex === 'true';
+    options.autoCreate = autoIndex === 'true';
+  } else if (onVercel) {
+    options.autoIndex = false;
+    options.autoCreate = false;
+  }
+  return options;
+}
+
+let errorListenerAttached = false;
 
 export async function connectDB() {
   mongoose.set('strictQuery', true);
 
-  await mongoose.connect(env.mongoUri, {
-    dbName: env.mongoDb,
-  });
+  await mongoose.connect(env.mongoUri, connectionOptions());
 
   console.log(`[db] connected to MongoDB database "${env.mongoDb}"`);
 
-  mongoose.connection.on('error', (err) => {
-    console.error('[db] connection error:', err.message);
-  });
+  if (!errorListenerAttached) {
+    errorListenerAttached = true;
+    mongoose.connection.on('error', (err) => {
+      console.error('[db] connection error:', err.message);
+    });
+  }
 
   return mongoose.connection;
+}
+
+/**
+ * One shared connection per process (a Vercel instance serves many requests,
+ * concurrently with Fluid compute). `ensure()`:
+ *  - already connected → resolves at once (no database round trip);
+ *  - a connect in progress → every caller waits for that same attempt;
+ *  - the attempt failed → the next call tries again (a failed cold start does
+ *    not poison the instance).
+ * `onConnected` runs once, after the first successful connection.
+ */
+export function createDatabaseGate({ connect = connectDB, onConnected = null, isConnected = () => mongoose.connection.readyState === 1 } = {}) {
+  let pending = null;
+  let connectedOnce = false;
+  return {
+    ensure() {
+      if (connectedOnce && isConnected()) return Promise.resolve();
+      if (!pending) {
+        pending = Promise.resolve()
+          .then(() => connect())
+          .then(async (conn) => {
+            if (!connectedOnce) {
+              connectedOnce = true;
+              // Post-connect hooks (pool tracking, optional housekeeping) never fail requests.
+              if (onConnected) {
+                try {
+                  await onConnected(conn);
+                } catch (err) {
+                  console.error('[db] post-connect hook failed:', err.message);
+                }
+              }
+            }
+          })
+          .catch((err) => {
+            pending = null;
+            throw err;
+          });
+      }
+      return connectedOnce && isConnected() ? Promise.resolve() : pending;
+    },
+    get connected() {
+      return connectedOnce && isConnected();
+    },
+  };
 }
 
 /**

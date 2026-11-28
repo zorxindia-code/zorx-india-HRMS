@@ -1,0 +1,11 @@
+# Never upload local secrets or data with `vercel deploy` (Vercel's default ignore
+# list covers .env.local but NOT a plain .env). Git deployments only contain
+# committed files, where these are already absent or unneeded.
+.env
+.env.*
+!.env.example
+uploads/
+tests/
+coverage/
+*.tmp.mjs
+*.log

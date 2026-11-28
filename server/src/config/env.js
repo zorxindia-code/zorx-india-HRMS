@@ -33,11 +33,11 @@ const envValue = (name) => (process.env[name] || '').trim().replace(/^(['"])(.*)
  * Cloudinary settings from either CLOUDINARY_URL (cloudinary://<key>:<secret>@<cloud>)
  * or the three separate variables (which win where set). Values are trimmed and
  * stripped of surrounding quotes (a common .env / dashboard paste mistake).
- * `expected` = production, or any Cloudinary variable is set: then a broken setup
+ * `expected` = production, Vercel, or any Cloudinary variable is set: then a broken setup
  * is an error, never a silent fall-back to local disk. `problem` names what is
  * missing — variable names only, never values.
  */
-export function parseCloudinary(nodeEnv = process.env.NODE_ENV) {
+export function parseCloudinary(nodeEnv = process.env.NODE_ENV, onVercel = Boolean(process.env.VERCEL)) {
   let fromUrl = {};
   let urlInvalid = false;
   const rawUrl = envValue('CLOUDINARY_URL');
@@ -55,7 +55,8 @@ export function parseCloudinary(nodeEnv = process.env.NODE_ENV) {
   const apiSecret = envValue('CLOUDINARY_API_SECRET') || fromUrl.apiSecret || '';
   const enabled = Boolean(cloudName && apiKey && apiSecret);
   const anySet = CLOUDINARY_VARS.some((n) => envValue(n));
-  const expected = nodeEnv === 'production' || anySet;
+  // Vercel has no lasting disk at all, so it is treated like production there in every environment (preview too).
+  const expected = nodeEnv === 'production' || anySet || onVercel;
 
   let problem = null;
   if (!enabled) {

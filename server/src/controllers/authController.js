@@ -26,6 +26,7 @@ import { getEffectivePermissions } from '../utils/permissions.js';
 import { isOnsiteWorkEligible } from '../services/onsiteWorkService.js';
 import { matchesVirtualTestCredentials, buildVirtualUser } from '../utils/virtualTestUser.js';
 import { USER_STATUS, ROLES, BACK_OFFICE_ROLES, NOTIFICATION_TYPE } from '../utils/constants.js';
+import { runAfterResponse } from '../utils/background.js';
 
 const STATUS_MESSAGES = {
   [USER_STATUS.PENDING_APPROVAL]: 'Your account is awaiting admin approval.',
@@ -321,9 +322,8 @@ export const forgotPassword = asyncHandler(async (req, res) => {
     message: FORGOT_PASSWORD_REPLY,
     data: { expiresInMinutes: passwordResetService.OTP_TTL_MINUTES, resendAfterSeconds: passwordResetService.OTP_RESEND_COOLDOWN_SECONDS },
   });
-  passwordResetService.requestPasswordReset(req.body.email).catch((err) => {
-    console.error('[forgot-password] Failed to issue OTP:', err.message);
-  });
+  // After the reply (on Vercel kept alive with waitUntil, so the email is still sent).
+  runAfterResponse(() => passwordResetService.requestPasswordReset(req.body.email), 'forgot-password');
 });
 
 export const verifyPasswordResetOtp = asyncHandler(async (req, res) => {
