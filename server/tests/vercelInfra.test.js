@@ -63,6 +63,9 @@ describe('preview / staging can never open the production database', () => {
     [{ onVercel: true, vercelEnv: 'preview', dbName: 'zorx_ms_staging' }, false],
     [{ onVercel: true, vercelEnv: 'production', dbName: 'zorx_ms' }, false],
     [{ onVercel: false, vercelEnv: undefined, dbName: 'zorx_ms' }, false], // Render / local
+    [{ onVercel: true, vercelEnv: 'production', dbName: 'zorx_ms', role: 'staging' }, true], // staging project's own "production"
+    [{ onVercel: false, vercelEnv: undefined, dbName: 'zorx_ms', role: 'staging' }, true],
+    [{ onVercel: true, vercelEnv: 'production', dbName: 'zorx_ms_staging', role: 'staging' }, false],
   ])('%j → refused: %s', (args, refused) => {
     const run = () => assertDatabaseAllowedHere(args);
     if (refused) expect(run).toThrow(/production database/);

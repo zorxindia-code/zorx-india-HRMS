@@ -43,17 +43,21 @@ export function connectionOptions(onVercel = isVercel()) {
 }
 
 /**
- * Preview / development deployments on Vercel (every pushed branch, the staging
- * domain) must never open the production database: they refuse to connect when
+ * Preview / development deployments on Vercel (every pushed branch), and any
+ * deployment marked DEPLOYMENT_ROLE=staging, must never open the production database: they refuse to connect when
  * MONGODB_DB is a production name (PRODUCTION_DB_NAMES, default "zorx_ms").
  * Defence in depth — the real boundary is a separate Atlas database user that can
  * only reach the staging database (docs/vercel-backend-migration.md).
  */
-export function assertDatabaseAllowedHere({ onVercel = isVercel(), vercelEnv = process.env.VERCEL_ENV, dbName = env.mongoDb } = {}) {
-  if (!onVercel || vercelEnv === 'production') return;
+export function assertDatabaseAllowedHere({ onVercel = isVercel(), vercelEnv = process.env.VERCEL_ENV, dbName = env.mongoDb, role = process.env.DEPLOYMENT_ROLE } = {}) {
+  // DEPLOYMENT_ROLE=staging marks a whole project as staging: it then refuses the
+  // production database even for its own "production" deployments (a staging-only
+  // Vercel project serves its custom domain from those).
+  const staging = role === 'staging';
+  if (!staging && (!onVercel || vercelEnv === 'production')) return;
   const protectedNames = (process.env.PRODUCTION_DB_NAMES || 'zorx_ms').split(',').map((s) => s.trim()).filter(Boolean);
   if (protectedNames.includes(dbName)) {
-    throw new Error(`Refusing to connect: this is a "${vercelEnv || 'non-production'}" deployment and MONGODB_DB is the production database. Set a staging database for Preview.`);
+    throw new Error(`Refusing to connect: this is a "${staging ? 'staging' : vercelEnv || 'non-production'}" deployment and MONGODB_DB is the production database. Set a staging database for Preview.`);
   }
 }
 
