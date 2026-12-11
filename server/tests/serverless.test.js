@@ -118,13 +118,13 @@ describe('connection options', () => {
     expect(connectionOptions(false)).toEqual({ dbName: 'zorx-ms-test' });
   });
 
-  test('Vercel: small pool, idle connections closed, fast failure, no index/collection builds per cold start', () => {
-    expect(connectionOptions(true)).toEqual({ dbName: 'zorx-ms-test', maxPoolSize: 10, maxIdleTimeMS: 10_000, serverSelectionTimeoutMS: 10_000, autoIndex: false, autoCreate: false });
+  test('Vercel: small pool, idle connections closed, fast failure; indexes still built, collections not pre-created', () => {
+    expect(connectionOptions(true)).toEqual({ dbName: 'zorx-ms-test', maxPoolSize: 10, maxIdleTimeMS: 10_000, serverSelectionTimeoutMS: 10_000, autoCreate: false });
   });
 
   test('environment variables override the defaults', async () => {
     await withEnv({ MONGO_MAX_POOL_SIZE: '25', MONGO_MAX_IDLE_TIME_MS: '30000', MONGO_SERVER_SELECTION_TIMEOUT_MS: '5000', MONGO_AUTO_INDEX: 'true' }, () => {
-      expect(connectionOptions(true)).toEqual({ dbName: 'zorx-ms-test', maxPoolSize: 25, maxIdleTimeMS: 30_000, serverSelectionTimeoutMS: 5_000, autoIndex: true, autoCreate: true });
+      expect(connectionOptions(true)).toEqual({ dbName: 'zorx-ms-test', maxPoolSize: 25, maxIdleTimeMS: 30_000, serverSelectionTimeoutMS: 5_000, autoIndex: true, autoCreate: false });
     });
   });
 
@@ -141,13 +141,28 @@ describe('connection options', () => {
     return commands;
   }
 
-  test('a cold start on Vercel sends no createIndexes / create commands (Render still does)', async () => {
+  test('a cold start on Vercel builds the (integrity-critical) indexes but pre-creates no collections', async () => {
     const vercel = await coldStartCommands(connectionOptions(true), 'zorx-ms-coldstart-vercel');
     expect(vercel).toContain('find');
-    expect(vercel.filter((c) => c === 'createIndexes' || c === 'create')).toEqual([]);
-    // Control: with Render's options the probe does see the start-up index builds.
-    const render = await coldStartCommands(connectionOptions(false), 'zorx-ms-coldstart-render');
-    expect(render).toContain('createIndexes');
+    expect(vercel).toContain('createIndexes'); // e.g. the unique attendance index that refuses a 2nd check-in
+    expect(vercel.filter((c) => c === 'create')).toEqual([]);
+  });
+
+  test('regression: on a brand-new database in Vercel mode a second check-in is still refused', async () => {
+    const options = { ...connectionOptions(true), dbName: 'zorx-ms-fresh-vercel' };
+    const fresh = await mongoose.createConnection(uri, options).asPromise();
+    try {
+      const Attendance = fresh.model('Attendance', mongoose.model('Attendance').schema);
+      await Attendance.init(); // what Mongoose does on its own once the model is used (autoIndex)
+      const key = { employeeId: new mongoose.Types.ObjectId(), date: new Date('2026-12-11T00:00:00Z') };
+      const punch = () => Attendance.findOneAndUpdate({ ...key, checkIn: null }, { $set: { checkIn: { timestamp: new Date() } } }, { upsert: true, new: true });
+      await punch();
+      await expect(punch()).rejects.toMatchObject({ code: 11000 });
+      expect(await Attendance.countDocuments(key)).toBe(1);
+    } finally {
+      await fresh.dropDatabase();
+      await fresh.close();
+    }
   });
 });
 

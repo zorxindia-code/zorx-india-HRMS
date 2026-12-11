@@ -9,13 +9,16 @@ export function notFoundHandler(req, res, next) {
 
 export function errorHandler(err, req, res, next) {
   const isApiError = err.isApiError === true;
-  const statusCode = isApiError ? err.statusCode : err.name === 'ValidationError' ? 400 : 500;
+  // CastError: a malformed id in the URL (e.g. /documents/not-an-id/download) — the
+  // client's mistake, not a server failure, so 400 instead of a logged 500.
+  const isCastError = err.name === 'CastError';
+  const statusCode = isApiError ? err.statusCode : err.name === 'ValidationError' || isCastError ? 400 : 500;
 
-  if (!isApiError && env.nodeEnv !== 'test') {
+  if (!isApiError && !isCastError && env.nodeEnv !== 'test') {
     console.error('[error]', err);
   }
 
-  const message = statusCode === 500 && !isApiError ? 'Something went wrong. Please try again.' : err.message;
+  const message = isCastError ? 'The requested item could not be found (invalid id).' : statusCode === 500 && !isApiError ? 'Something went wrong. Please try again.' : err.message;
 
   res.status(statusCode).json({
     success: false,

@@ -113,6 +113,17 @@ describe('profile pictures', () => {
     expect((await Employee.findById(other.employee._id).lean()).profileImage).toContain('lost.png');
   });
 
+  test('a malformed id in the URL is a clear 400, not a server error', async () => {
+    const me = await account('me@zorx.test');
+    for (const url of ['/api/documents/not-an-id/download', '/api/employees/me/../not-an-id']) {
+      const res = await request(app).get(url).set(bearer(me.token));
+      expect(res.status).not.toBe(500);
+    }
+    const res = await request(app).get('/api/documents/not-an-id/download').set(bearer(me.token));
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/invalid id/);
+  });
+
   test("an employee cannot use HR's route to change someone else's picture", async () => {
     const me = await account('me@zorx.test');
     const other = await account('other@zorx.test');

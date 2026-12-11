@@ -19,10 +19,13 @@ const positiveInt = (name) => {
  *  MONGO_MAX_POOL_SIZE                 default 10 on Vercel (driver: 100)
  *  MONGO_MAX_IDLE_TIME_MS              default 10000 on Vercel (driver: 0 = never)
  *  MONGO_SERVER_SELECTION_TIMEOUT_MS   default 10000 on Vercel (driver: 30000)
- *  MONGO_AUTO_INDEX                    "true"/"false"; default false on Vercel, true elsewhere.
- *                                      Also governs autoCreate (one createCollection per model at
- *                                      connect): collections already exist, and MongoDB creates a
- *                                      missing one on first write (no capped/time-series collections here).
+ *  MONGO_AUTO_INDEX                    "true"/"false"; default true everywhere (Mongoose default).
+ *                                      Index builds stay ON because data integrity depends on them:
+ *                                      the unique (employeeId, date) attendance index is what refuses a
+ *                                      second check-in. Existing indexes make each createIndex a cheap
+ *                                      no-op in the background, never blocking requests.
+ *  autoCreate (one createCollection per model at connect) is off on Vercel: MongoDB creates a
+ *  missing collection on first write or index build (no capped/time-series collections here).
  */
 export function connectionOptions(onVercel = isVercel()) {
   const options = { dbName: env.mongoDb };
@@ -32,17 +35,10 @@ export function connectionOptions(onVercel = isVercel()) {
   if (maxPoolSize !== undefined) options.maxPoolSize = Math.max(1, maxPoolSize);
   if (maxIdleTimeMS !== undefined) options.maxIdleTimeMS = maxIdleTimeMS;
   if (serverSelectionTimeoutMS !== undefined) options.serverSelectionTimeoutMS = serverSelectionTimeoutMS;
-  // Index builds on every cold start (one createIndex per schema index) are skipped
-  // on Vercel; production already has every index — `npm run db:indexes` checks it,
-  // `npm run db:indexes -- --apply` creates only missing ones (never drops).
+  // `npm run db:indexes` still reports index status (read-only); `-- --apply` creates missing ones.
   const autoIndex = process.env.MONGO_AUTO_INDEX;
-  if (autoIndex === 'true' || autoIndex === 'false') {
-    options.autoIndex = autoIndex === 'true';
-    options.autoCreate = autoIndex === 'true';
-  } else if (onVercel) {
-    options.autoIndex = false;
-    options.autoCreate = false;
-  }
+  if (autoIndex === 'true' || autoIndex === 'false') options.autoIndex = autoIndex === 'true';
+  if (onVercel) options.autoCreate = false;
   return options;
 }
 

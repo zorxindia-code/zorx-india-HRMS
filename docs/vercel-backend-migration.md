@@ -21,7 +21,7 @@ There is **no Vercel Blob, no Static IPs and no new paid storage**.
 |---|---|---|
 | Entry | `npm start` → `src/server.js` | `server/index.js` → `src/serverless.js` (same `src/app.js`) |
 | MongoDB connection | opened at start | opened by an instance's first API request, then shared by all requests (pool of 10, idle close after 10 s, `attachDatabasePool`) |
-| Start-up housekeeping | collections, indexes, content-calendar migration | none. Indexes: `npm run db:indexes` |
+| Start-up housekeeping | collections, indexes, content-calendar migration | no migration. Indexes are still built automatically in the background (cheap no-ops when they exist; they enforce one attendance record per day). Collections are created on first write. `npm run db:indexes` reports status |
 | Documents and payslips | GridFS; older records from disk | GridFS. Older disk records answer 404 (none exist in production) |
 | Profile pictures | Cloudinary | Cloudinary only. Never any disk |
 | Auth limits (login, signup, reset, integration) | shared MongoDB counters, fail closed | same |
@@ -230,3 +230,73 @@ The frontend needs no change; `VITE_API_URL` stays `https://api.zorxindia.online
 | Start-up content-calendar migration | not run; already applied, idempotent |
 | Upload size | 4 MB (was 5 MB), the same on Render |
 | `PATCH /employees/me/profile` `profileImage` | ignored (security fix); pictures are changed by upload |
+
+## 12. Resume status (11 Dec 2026)
+
+### Architecture decision: a separate Vercel project for the API
+The backend becomes a **second project in the same ZORX Pro team**: root `server`, Express preset, `bom1`, Fluid compute. The frontend project `zorxindia.hrms` (root `client`) stays exactly as it is.
+- **Separate deploys:** a backend fix doesn't redeploy the website, and the reverse. Each project rolls back on its own.
+- **Domain unchanged:** the API keeps its own domain, `api.zorxindia.online`. The frontend's `VITE_API_URL` and the session cookie stay as they are, so nobody has to sign in again.
+- **Unchanged frontend config:** merging the backend into the frontend project would mean rewrites and a new build setup there, plus one project for unrelated deploys.
+- **Cost:** the same either way, since Vercel bills function usage, not projects.
+- **Build skipping:** `server/vercel.json` has `"ignoreCommand": "git diff --quiet HEAD^ HEAD -- ."`, so the API project builds only when `server/` changes. The same rule can be set for the frontend in its dashboard (Settings → Build and Deployment → Ignored Build Step, run inside `client`). That is optional and not changed here.
+
+### Environment variable inventory (names only)
+The actual values on Render and Vercel cannot be read from here: copy them from the Render dashboard.
+
+| Variable | Purpose | Vercel Production | Vercel Preview |
+|---|---|---|---|
+| `NODE_ENV` | `production` | required | required (`production`) |
+| `MONGODB_URI` | Atlas connection (least-privilege user, §6) | required | required (staging user) |
+| `MONGODB_DB` | database name | `zorx_ms` | `zorx_ms_staging` |
+| `JWT_SECRET` | signs access tokens | required, **same as Render** | required, **different** |
+| `CLIENT_ORIGIN` | extra allowed frontend origins (CORS) | if Render has it | `https://staging.zorxindia.online` |
+| `APP_URL` | links in emails | required | staging URL |
+| `RESEND_API_KEY`, `MAIL_FROM` | password-reset email (or `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`) | required | unset (no real emails) |
+| `CLOUDINARY_URL` (or `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`), `CLOUDINARY_FOLDER` | profile pictures | required | unset, or folder `zorx_hrms_staging` |
+| `ATTENDANCE_WIFI_ALLOWED_IPS` | Company Wi-Fi attendance | only if used | only if used |
+| `PERSONAL_MANAGER_INTEGRATION_TOKEN`, `PERSONAL_MANAGER_EMPLOYEE_ID` | read-only integration | only if used | unset |
+| `JWT_EXPIRES_IN`, `ACCESS_TOKEN_TTL`, `SESSION_MAX_DAYS`, `SESSION_COOKIE_SECURE`, `LEGACY_LOGIN_TOKENS` | session tuning | as on Render | as on Render |
+| `TIMEZONE`, `WORKING_START_TIME`, `WORKING_END_TIME`, `BREAK_DURATION_MINUTES`, `LATE_THRESHOLD_MINUTES`, `HALF_DAY_THRESHOLD_MINUTES`, `OFFICE_LATITUDE`, `OFFICE_LONGITUDE`, `OFFICE_ATTENDANCE_RADIUS` | defaults for a first office-settings record | as on Render | as on Render |
+| `PRINCIPAL_CACHE_MS`, `SETTINGS_CACHE_MS`, `MONGO_MAX_POOL_SIZE`, `MONGO_MAX_IDLE_TIME_MS`, `MONGO_SERVER_SELECTION_TIMEOUT_MS`, `MONGO_AUTO_INDEX`, `PRODUCTION_DB_NAMES` | tuning; defaults are right | leave unset | leave unset |
+| `TEST_USER_ENABLED`, `ALLOW_VIRTUAL_TEST_USER`, `TEST_USER_EMAIL`, `TEST_USER_PASSWORD` | virtual test account | **leave unset** | leave unset |
+| `PORT`, `TRUST_PROXY` | not used on Vercel | do not set | do not set |
+| `VERCEL`, `VERCEL_ENV`, `VERCEL_REGION`, `VERCEL_GIT_*` | set by Vercel automatically | — | — |
+| Frontend `VITE_API_URL` | API base URL | **unchanged**, `https://api.zorxindia.online/api` | branch-scoped staging value (§7) |
+
+There are no scheduled jobs, so no cron secret is needed.
+
+### Test results
+- **Server:** the full suite (see the readiness report), including tests for the serverless entry, GridFS, shared fail-closed limits, revocation, the Render rollback smoke test and Cloudinary.
+- **Browser end-to-end (Playwright, real UI against the Vercel-mode backend on throwaway data): 27/27 passed.**
+  - Sign-in for admin and employee, a wrong password, admin pages blocked for employees, session kept on reload.
+  - GPS check-in, a duplicate check-in refused, checkout with confirmation, attendance history, HR attendance list.
+  - Leave applied from the calendar, approved by HR, shown in the leave report.
+  - Document upload, preview and download; refused for another employee and for anonymous requests.
+  - Payslip upload by HR; download by the employee; refused for others.
+  - Profile picture refused clearly without Cloudinary; initials shown.
+  - Attendance CSV export; employee list.
+  - Deactivated employee locked out; logout.
+- **Fixed during these tests:**
+  - Duplicate check-in protection depends on a unique index. A brand-new database on Vercel had no indexes, because index builds were off. Index builds are now on everywhere (regression test added).
+  - A malformed id in a URL returned 500; it now returns 400.
+
+### Performance (measured 11 Dec 2026)
+| | Render, today | Vercel `bom1`, expected |
+|---|---|---|
+| Network round trip from India (measured `/health`, `/api/version`) | ~250 ms median | not measurable until staging exists |
+| Server time, simulated database distance (230 ms Render→Mumbai vs 2 ms in-region): session restore + today | 720 ms | 11 ms |
+| Check-in / check-out (same simulation) | 720 ms | 11 ms |
+| Sign-in (password hashing dominates) | 920 ms | 213 ms |
+
+After staging is up, compare for real, read-only:
+`node server/scripts/perf/compareBackends.mjs https://api.zorxindia.online https://api-staging.zorxindia.online`.
+Optionally set `PERF_TOKEN_1` / `PERF_TOKEN_2` to access tokens for authenticated read-only calls.
+
+### Cut-over facts
+- **Users stay signed in:** the API domain, the cookie, the database sessions and `JWT_SECRET` are all unchanged.
+- **Downtime: near zero, not guaranteed zero.**
+  - While the Cloudflare record changes (TTL about 5 minutes), some users still reach Render and some reach Vercel. Both serve the same database, so both work.
+  - The one risk is the few seconds to minutes Vercel needs to issue the `api.zorxindia.online` certificate after the record points to it. Requests arriving at Vercel in that window can fail TLS.
+  - Mitigation: switch at a quiet hour, and roll back by restoring the old record if the certificate does not appear.
+- **Rollback URL:** Render's own `*.onrender.com` address (Render dashboard) stays working throughout, and the old Cloudflare record can be restored at any time.
