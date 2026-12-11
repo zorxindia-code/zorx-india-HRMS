@@ -7,10 +7,11 @@
  * IPs, to prevent IP spoofing" (Vercel docs, request headers). So on Vercel the
  * client IP is taken ONLY from Vercel's header, never from anything the browser
  * sent, and Express trusts exactly one hop. TRUST_PROXY is ignored there (a value
- * copied from Render, e.g. 2 for Cloudflare → Render, would be wrong).
+ * copied from Render, whose own edge adds a hop, would be wrong).
  *
- * If another proxy sits in front of Vercel (Cloudflare "proxied"), Vercel sees that
- * proxy's address instead — which is why api.zorxindia.online must be DNS-only.
+ * If a proxy were ever put in front of Vercel, Vercel would see that proxy's address
+ * instead. Today api.zorxindia.online is a plain CNAME in Hostinger DNS (no proxy):
+ * keep it that way.
  */
 export const VERCEL_TRUST_PROXY = 1;
 

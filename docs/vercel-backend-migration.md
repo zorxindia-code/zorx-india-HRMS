@@ -161,12 +161,12 @@ Create a **new** project in the ZORX (Pro) team.
 1. Do §5 and §6. Domains, both under `zorxindia.online` so the `SameSite=Strict` cookie works:
    - API project → Domains: `api-staging.zorxindia.online` → Git branch `infra/vercel-backend-migration`.
    - Frontend project → Domains: `staging.zorxindia.online` → the same branch, with a branch-scoped Preview variable `VITE_API_URL=https://api-staging.zorxindia.online/api`.
-   - Cloudflare: two **new** CNAME records, **DNS only**, to the targets Vercel shows. Existing records are not touched.
+   - **Hostinger DNS** (hPanel → Domains → zorxindia.online → DNS records): two **new** CNAME records, `api-staging` and `staging` → `cname.vercel-dns.com`, plus the `_vercel` TXT verification records Vercel shows. Existing records are not touched. *(Done 11 Dec 2026; both domains verified, Let's Encrypt certificates issued.)*
    - Deployment Protection: for the staging period, sign in to Vercel in the test browser, or exclude this project's previews.
 2. Push the branch [you].
 3. Check:
    - `curl -s https://api-staging.zorxindia.online/api/version` → `"platform":"vercel"`.
-   - `curl -sI https://api-staging.zorxindia.online/health` → `server: Vercel`, no `cf-ray`.
+   - `curl -sI https://api-staging.zorxindia.online/health` → `server: Vercel`.
 4. In the browser, as an employee and as HR:
    - sign in, reload, sign out, sign out everywhere;
    - check in and out, breaks;
@@ -188,10 +188,10 @@ Create a **new** project in the ZORX (Pro) team.
    - The GridFS collections appear with the first upload.
    - Vercel builds production, at first reachable only on its `*.vercel.app` URL. Check `/api/health` and `/api/version` there.
 3. `npm run db:indexes` against production (read-only) → `0 missing` (or GridFS missing until the first upload; `-- --apply` creates them).
-4. Quiet hour. Note the current Cloudflare `api` record (type, target, proxied) for rollback.
-5. API project → Domains: add `api.zorxindia.online`. In Cloudflare, point `api` to Vercel's target, **DNS only**.
+4. Quiet hour. Note the current Hostinger `api` record for rollback: today `CNAME api → zorx-india-hrms.onrender.com`, TTL 300.
+5. API project → Domains: add `api.zorxindia.online` (Vercel shows a `_vercel` TXT record to add first, for verification). In **Hostinger**, change the `api` CNAME target to `cname.vercel-dns.com`. Hostinger has no proxy, so nothing sits between users and Vercel.
 6. Verify:
-   - `/api/version` → `"platform":"vercel"`, and no `cf-ray` header.
+   - `/api/version` → `"platform":"vercel"`, and `server: Vercel` in the response headers. Render's responses carry `x-render-origin-server`.
    - Sign in on `www.zorxindia.online` (existing sessions continue), check in, upload and download a document.
 7. Keep Render running for at least a week.
 
@@ -199,7 +199,7 @@ The frontend needs no change; `VITE_API_URL` stays `https://api.zorxindia.online
 
 ## 9. Rollback
 
-- **DNS:** set the Cloudflare `api` record back to Render's target and proxy state. Render runs the same `main` against the same database. GridFS documents, sessions and rate-limit counters all live there, so everything stays available with no extra variables.
+- **DNS:** in Hostinger, set the `api` CNAME back to `zorx-india-hrms.onrender.com` (TTL 300, so about 5 minutes to spread). Render runs the same `main` against the same database. GridFS documents, sessions and rate-limit counters all live there, so everything stays available with no extra variables.
 - **Code:** revert the merge commit on `main` and push.
   - The `storage` field, the `documents.*` GridFS collections and the new indexes are additive.
   - Caveat: pre-migration code cannot serve GridFS documents uploaded in the meantime. Prefer the DNS rollback, which keeps the new code.
@@ -226,10 +226,14 @@ The frontend needs no change; `VITE_API_URL` stays `https://api.zorxindia.online
 | Forgot-password email | sent after the reply, kept alive with `waitUntil` |
 | Login / signup / reset limits | shared, fail closed |
 | General API limit (300 per 15 min per user) | per instance, intentionally (avoids a write per request) |
-| Attendance (GPS, Wi-Fi, duplicate protection) | unchanged; Wi-Fi requires DNS-only |
+| Attendance (GPS, Wi-Fi, duplicate protection) | unchanged; Wi-Fi works because no proxy sits in front of Vercel |
 | Start-up content-calendar migration | not run; already applied, idempotent |
 | Upload size | 4 MB (was 5 MB), the same on Render |
 | `PATCH /employees/me/profile` `profileImage` | ignored (security fix); pictures are changed by upload |
+
+## DNS provider
+
+`zorxindia.online` is hosted on **Hostinger DNS** (nameservers `nebula.dns-parking.com`, `aurora.dns-parking.com`), **not Cloudflare**. Earlier versions of this guide said Cloudflare, because the `cf-ray` / `server: cloudflare` headers seen on the API come from **Render's** own Cloudflare edge, not from an account of ours. Every DNS step in this guide is done in Hostinger hPanel. There is no proxy in front of the API: the `api` record is a plain CNAME, TTL 300.
 
 ## 12. Resume status (11 Dec 2026)
 
@@ -296,7 +300,7 @@ Optionally set `PERF_TOKEN_1` / `PERF_TOKEN_2` to access tokens for authenticate
 ### Cut-over facts
 - **Users stay signed in:** the API domain, the cookie, the database sessions and `JWT_SECRET` are all unchanged.
 - **Downtime: near zero, not guaranteed zero.**
-  - While the Cloudflare record changes (TTL about 5 minutes), some users still reach Render and some reach Vercel. Both serve the same database, so both work.
+  - While the Hostinger record change spreads (TTL 300 s, about 5 minutes), some users still reach Render and some reach Vercel. Both serve the same database, so both work.
   - The one risk is the few seconds to minutes Vercel needs to issue the `api.zorxindia.online` certificate after the record points to it. Requests arriving at Vercel in that window can fail TLS.
   - Mitigation: switch at a quiet hour, and roll back by restoring the old record if the certificate does not appear.
-- **Rollback URL:** Render's own `*.onrender.com` address (Render dashboard) stays working throughout, and the old Cloudflare record can be restored at any time.
+- **Rollback URL:** Render's own `*.onrender.com` address (Render dashboard) stays working throughout, and the old Hostinger `api` record can be restored at any time.
