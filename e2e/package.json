@@ -1,0 +1,14 @@
+{
+  "name": "zorx-hrms-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser end-to-end tests for ZORX HRMS (local stack or staging). See README.md.",
+  "scripts": {
+    "test": "node flows.mjs",
+    "backend:local": "node local-backend.mjs",
+    "seed:staging": "node seed-staging.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1"
+  }
+}
