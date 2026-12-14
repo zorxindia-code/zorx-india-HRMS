@@ -108,14 +108,23 @@ export async function connectDB() {
  *  - already connected → resolves at once (no database round trip);
  *  - a connect in progress → every caller waits for that same attempt;
  *  - the attempt failed → the next call tries again (a failed cold start does
- *    not poison the instance).
+ *    not poison the instance);
+ *  - closed by `close()` (idle instance, serverless.js) → the next call opens a
+ *    new connection; a call that arrives while closing waits, then reconnects.
  * `onConnected` runs once, after the first successful connection.
  */
-export function createDatabaseGate({ connect = connectDB, onConnected = null, isConnected = () => mongoose.connection.readyState === 1 } = {}) {
+export function createDatabaseGate({
+  connect = connectDB,
+  onConnected = null,
+  isConnected = () => mongoose.connection.readyState === 1,
+  disconnect = () => mongoose.disconnect(),
+} = {}) {
   let pending = null;
+  let closing = null;
   let connectedOnce = false;
-  return {
+  const gate = {
     ensure() {
+      if (closing) return closing.then(() => gate.ensure());
       if (connectedOnce && isConnected()) return Promise.resolve();
       if (!pending) {
         pending = Promise.resolve()
@@ -123,7 +132,7 @@ export function createDatabaseGate({ connect = connectDB, onConnected = null, is
           .then(async (conn) => {
             if (!connectedOnce) {
               connectedOnce = true;
-              // Post-connect hooks (pool tracking, optional housekeeping) never fail requests.
+              // Post-connect hooks (logging) never fail requests.
               if (onConnected) {
                 try {
                   await onConnected(conn);
@@ -133,17 +142,35 @@ export function createDatabaseGate({ connect = connectDB, onConnected = null, is
               }
             }
           })
-          .catch((err) => {
+          .finally(() => {
             pending = null;
-            throw err;
           });
       }
-      return connectedOnce && isConnected() ? Promise.resolve() : pending;
+      return pending;
+    },
+    /** Closes the connection (pool AND replica-set monitors). Resolves true when it closed one. */
+    close() {
+      if (closing) return closing;
+      if (pending || !connectedOnce || !isConnected()) return Promise.resolve(false);
+      closing = Promise.resolve()
+        .then(() => disconnect())
+        .then(
+          () => true,
+          (err) => {
+            console.error('[db] close failed:', err.message);
+            return false;
+          }
+        )
+        .finally(() => {
+          closing = null;
+        });
+      return closing;
     },
     get connected() {
-      return connectedOnce && isConnected();
+      return !closing && connectedOnce && isConnected();
     },
   };
+  return gate;
 }
 
 /**

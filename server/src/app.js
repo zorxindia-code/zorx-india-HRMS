@@ -61,7 +61,7 @@ function waitForDatabase(promise, res, next) {
     .finally(() => clearTimeout(timer));
 }
 
-export function createApp({ dbReady = null, ensureDb = null } = {}) {
+export function createApp({ dbReady = null, ensureDb = null, beforeDb = null } = {}) {
   const app = express();
 
   // Render (and most PaaS hosts) terminate TLS at a reverse proxy — without this,
@@ -151,6 +151,9 @@ export function createApp({ dbReady = null, ensureDb = null } = {}) {
       },
     })
   );
+
+  // Serverless: counts requests so an idle instance can close its database client (serverless.js).
+  if (beforeDb) app.use('/api', beforeDb);
 
   if (ensureDb) {
     app.use('/api', (req, res, next) => {
