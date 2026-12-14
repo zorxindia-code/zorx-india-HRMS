@@ -64,7 +64,7 @@ export function AdminOnsiteWork() {
   useEffect(() => {
     if (!allowed) return;
     employeeService
-      .listEmployees({ limit: 500 })
+      .listEmployees({ eligible: true, limit: 500 })
       .then((res) => setEmployees(res.data || []))
       .catch(() => {});
   }, [allowed]);

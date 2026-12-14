@@ -1,4 +1,5 @@
 import { Leave } from '../models/Leave.js';
+import { eligibleEmployeeIds } from '../services/employeeEligibility.js';
 import { Employee } from '../models/Employee.js';
 import { User } from '../models/User.js';
 import { ProfileDocument } from '../models/ProfileDocument.js';
@@ -150,7 +151,9 @@ export const listLeaves = asyncHandler(async (req, res) => {
   const { status, employeeId, page = 1, limit = 20 } = req.query;
   const filter = {};
   if (status) filter.status = status;
-  if (employeeId) filter.employeeId = employeeId;
+  // Leave management: eligible employees only (filtered on the server).
+  const eligible = await eligibleEmployeeIds();
+  filter.employeeId = employeeId ? (eligible.some((i) => String(i) === String(employeeId)) ? employeeId : { $in: [] }) : { $in: eligible };
 
   const pageNum = Number(page) || 1;
   const limitNum = Number(limit) || 20;

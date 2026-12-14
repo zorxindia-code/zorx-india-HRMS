@@ -67,6 +67,36 @@ His check-in and overtime rules are unchanged.
   - New uploads go to Cloudinary, or are refused with a clear message if Cloudinary isn't configured.
   - Cloudinary configuration can't be verified without the Render dashboard; the first HR upload confirms it.
 
+## Accounts and employee eligibility (14 Dec 2026, late evening)
+
+**Production changes (authorized, done with backups in `~/Documents/zorx-backups/account-cleanup-20261214/`; no password hashes or tokens saved):**
+- **Dev Admin** (user `6aabb564e99e338e70bad163`, employee `6aabb564e99e338e70bad165`, ADMIN, ZX0002) was permanently removed.
+  - Removed: the account, its employee profile and 75 of its own notifications. It had no sessions.
+  - Kept: the 1 announcement it created and its audit entries, which now show "System" as author.
+  - Audit action: `ACCOUNT_DELETED`.
+- **Shamila Sherin K.P** (employee `6aabba940573c80dc46eb6ae`) was deactivated with reason RESIGNED.
+  - Her account is INACTIVE and all her sessions are revoked.
+  - Audit action: `EMPLOYEE_DEACTIVATED`. Her history is unchanged.
+- **Mohammed Ihsan's November 2026 test payslip** was deleted earlier, audited as `PAYSLIP_DELETED`. His December 2026 payslip was kept, pending a decision.
+
+**Accounts now:** 18 in total.
+- **Administrative-only (SUPER_ADMIN), excluded from every employee operation:** Ihsan SuperAdmin, Ajzal, Sameel, Salman.
+- **Active eligible employees:** 12, including Safna (ADMIN = HR, who is an employee).
+- **Inactive:** 2, Arun and Shamila.
+- **Note:** "Ajmal" (Mohammed Ajmal M) is ACTIVE in production, not deactivated as the brief assumed. He was left unchanged; the owner needs to decide.
+
+**Eligibility rule:** `server/src/services/employeeEligibility.js` is the only definition. An employee is eligible when the profile is ACTIVE and the account is ACTIVE and not SUPER_ADMIN. It is used by:
+- the employee pickers (`GET /api/employees?eligible=true`)
+- the dashboard totals and absent count
+- the admin attendance list, totals and CSV
+- the attendance calendar report
+- payroll: list, prepare, Excel matching (EXCLUDED rows get a clear error), row choice, re-map, publish
+- manual payslip upload
+- leave management
+- task assignment
+
+Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
+
 ## Architecture (keep unchanged)
 
 | Part | Where | Notes |

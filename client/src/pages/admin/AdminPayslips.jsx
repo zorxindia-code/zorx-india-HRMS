@@ -72,7 +72,7 @@ function UploadPayslips() {
 
   useEffect(() => {
     employeeService
-      .listEmployees({ status: 'ACTIVE', limit: 500 })
+      .listEmployees({ eligible: true, limit: 500 })
       .then((res) => setEmployees((res.data || []).slice().sort((a, b) => employeeName(a).localeCompare(employeeName(b)))))
       .catch((err) => toast.error(getErrorMessage(err, 'Unable to load employees.')));
   }, [toast]);

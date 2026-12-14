@@ -1,4 +1,5 @@
 import { Task } from '../models/Task.js';
+import { assertEligibleEmployee } from '../services/employeeEligibility.js';
 import { User } from '../models/User.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
@@ -14,6 +15,7 @@ function requireEmployee(req) {
 }
 
 export const createTask = asyncHandler(async (req, res) => {
+  if (req.body.assignedTo) await assertEligibleEmployee(req.body.assignedTo); // never to admins or inactive employees
   const task = await Task.create({ ...req.body, assignedBy: req.user._id });
 
   const assigneeUser = await User.findOne({ employeeId: task.assignedTo });
@@ -79,6 +81,7 @@ export const getTaskById = asyncHandler(async (req, res) => {
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
+  if (req.body.assignedTo) await assertEligibleEmployee(req.body.assignedTo);
   const task = await Task.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
   if (!task) throw ApiError.notFound('Task not found.');
   sendSuccess(res, { message: 'Task updated successfully.', data: task });

@@ -1,4 +1,5 @@
 import { PayrollEntry } from '../models/PayrollEntry.js';
+import { eligibleEmployeeFilter } from '../services/employeeEligibility.js';
 import { Employee } from '../models/Employee.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
@@ -15,11 +16,12 @@ export const listPayroll = asyncHandler(async (req, res) => {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period || '')) throw ApiError.badRequest('Please choose a valid month (YYYY-MM).');
   const [entries, employees] = await Promise.all([
     PayrollEntry.find({ period }).select('-revisions.fileId').lean(),
-    Employee.find({ status: 'ACTIVE' }).select('firstName lastName employeeCode designation departmentId').populate('departmentId', 'name').sort({ firstName: 1, lastName: 1 }).lean(),
+    // Eligible employees only (no administrative accounts, no inactive / resigned).
+    eligibleEmployeeFilter().then((f) => Employee.find(f).select('firstName lastName employeeCode designation departmentId').populate('departmentId', 'name').sort({ firstName: 1, lastName: 1 }).lean()),
   ]);
   const byEmployee = new Map(entries.map((e) => [String(e.employeeId), { ...e, reviewState: payroll.reviewState(e), blockingErrors: payroll.blockingErrors(e).length }]))
-  // Employees who left after their entry was created still appear with it.
-  const extraIds = entries.filter((e) => !employees.some((x) => String(x._id) === String(e.employeeId))).map((e) => e.employeeId);
+  // Employees no longer eligible appear only with an already PUBLISHED payslip (history).
+  const extraIds = entries.filter((e) => e.status === 'PUBLISHED' && !employees.some((x) => String(x._id) === String(e.employeeId))).map((e) => e.employeeId);
   const extra = extraIds.length ? await Employee.find({ _id: { $in: extraIds } }).select('firstName lastName employeeCode designation departmentId').populate('departmentId', 'name').lean() : [];
   const rows = [...employees, ...extra].map((e) => ({ employee: e, entry: byEmployee.get(String(e._id)) || null }));
   sendSuccess(res, { data: rows });

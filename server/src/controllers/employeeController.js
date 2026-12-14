@@ -1,4 +1,5 @@
 import { getStartOfDayUTC } from '../utils/dateUtils.js';
+import { eligibleEmployeeFilter, assertEligibleEmployee } from '../services/employeeEligibility.js';
 import { OfficeSettings } from '../models/OfficeSettings.js';
 import mongoose from 'mongoose';
 import { revokeAllSessions } from '../services/authSessionService.js';
@@ -96,6 +97,9 @@ export const listEmployees = asyncHandler(async (req, res) => {
     userId: { $nin: superAdminUserIds },
   };
   if (status) filter.status = status;
+  // Pickers (payroll, payslips, attendance, reports, tasks…): eligible employees only,
+  // decided on the server (services/employeeEligibility.js).
+  if (req.query.eligible === 'true') Object.assign(filter, await eligibleEmployeeFilter());
   if (departmentId) filter.departmentId = departmentId;
   if (authStatus) {
     filter.userId = { $in: matchingUsers.map((u) => u._id), $nin: superAdminUserIds };
@@ -293,8 +297,9 @@ export const uploadProfilePicture = asyncHandler(async (req, res) => {
 });
 
 export const updateEmployeeStatus = asyncHandler(async (req, res) => {
-  const { status } = req.body;
-  const employee = await Employee.findByIdAndUpdate(req.params.id, { status }, { new: true });
+  const { status, reason } = req.body;
+  const update = status === 'ACTIVE' ? { status, $unset: { inactiveReason: 1, inactiveSince: 1 } } : { status, inactiveReason: reason || null, inactiveSince: new Date() };
+  const employee = await Employee.findByIdAndUpdate(req.params.id, update, { new: true });
   if (!employee) throw ApiError.notFound('Employee not found.');
 
   const account = await User.findOneAndUpdate({ employeeId: employee._id }, { status: status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE' });
@@ -306,7 +311,7 @@ export const updateEmployeeStatus = asyncHandler(async (req, res) => {
     action: status === 'ACTIVE' ? 'EMPLOYEE_REACTIVATED' : 'EMPLOYEE_DEACTIVATED',
     targetType: 'Employee',
     targetId: employee._id,
-    description: `${status === 'ACTIVE' ? 'Reactivated' : 'Deactivated'} employee ${employee.firstName} ${employee.lastName}`,
+    description: `${status === 'ACTIVE' ? 'Reactivated' : 'Deactivated'} employee ${employee.firstName} ${employee.lastName}${status !== 'ACTIVE' && reason ? ` (reason: ${reason.toLowerCase()})` : ''}`,
   });
 
   sendSuccess(res, { message: `Employee ${status === 'ACTIVE' ? 'reactivated' : 'deactivated'} successfully.`, data: employee });

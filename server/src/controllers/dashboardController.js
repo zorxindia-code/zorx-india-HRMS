@@ -1,4 +1,4 @@
-import { Employee } from '../models/Employee.js';
+import { eligibleEmployeeIds } from '../services/employeeEligibility.js';
 import { Attendance } from '../models/Attendance.js';
 import { Leave } from '../models/Leave.js';
 import { Holiday } from '../models/Holiday.js';
@@ -38,8 +38,8 @@ export const getAdminDashboard = asyncHandler(async (req, res) => {
   }
 
   const [
-    totalEmployees,
-    todayAttendance,
+    eligibleIds,
+    todayAttendanceAll,
     pendingLeaves,
     taskStats,
     recentAudit,
@@ -53,10 +53,10 @@ export const getAdminDashboard = asyncHandler(async (req, res) => {
     priorityCountsRaw,
     upcomingDeadlinesRaw,
     overdueItemsRaw,
-    onLeaveToday,
+    onLeaveIds,
     holidayToday,
   ] = await Promise.all([
-    Employee.countDocuments({ status: 'ACTIVE' }),
+    eligibleEmployeeIds(), // active employees only: no administrative accounts, no inactive / resigned
     Attendance.find({ date: today }),
     Leave.countDocuments({ status: LEAVE_STATUS.PENDING }),
     Task.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
@@ -174,13 +174,19 @@ export const getAdminDashboard = asyncHandler(async (req, res) => {
       .lean(),
     // Employees on approved leave today, and whether today is a company holiday —
     // independent of everything above, so read in the same parallel round trip.
-    Leave.countDocuments({
+    Leave.distinct('employeeId', {
       status: LEAVE_STATUS.APPROVED,
       startDate: { $lte: today },
       endDate: { $gte: today },
     }),
     Holiday.findOne({ date: today }).select('name').lean(),
   ]);
+
+  // Every figure below counts eligible employees only (services/employeeEligibility.js).
+  const eligibleSet = new Set(eligibleIds.map(String));
+  const totalEmployees = eligibleIds.length;
+  const todayAttendance = todayAttendanceAll.filter((a) => eligibleSet.has(String(a.employeeId)));
+  const onLeaveToday = onLeaveIds.filter((id) => eligibleSet.has(String(id))).length;
 
   // PRESENT / LATE / HALF_DAY are mutually exclusive canonical statuses on a
   // single attendance record (see attendanceService.deriveStatus) — never
