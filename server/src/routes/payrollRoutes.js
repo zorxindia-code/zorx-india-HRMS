@@ -6,7 +6,7 @@ import { validateBody } from '../middleware/validate.js';
 import { blockVirtualUserWrite } from '../utils/virtualTestUser.js';
 import { BACK_OFFICE_ROLES } from '../utils/constants.js';
 import multer from 'multer';
-import { prepareSchema, updateDraftSchema, publishSchema, reviseSchema, matchRowSchema } from '../validators/payrollValidators.js';
+import { prepareSchema, updateDraftSchema, publishSchema, reviseSchema, matchRowSchema, reviewSchema, remapSchema } from '../validators/payrollValidators.js';
 import { ApiError } from '../utils/ApiError.js';
 
 // The payroll Excel: in memory only (never written to disk), one file, at most 2 MB.
@@ -33,6 +33,8 @@ router.post('/publish', blockVirtualUserWrite, validateBody(publishSchema), c.pu
 router.patch('/:id', blockVirtualUserWrite, validateBody(updateDraftSchema), c.update);
 router.post('/:id/refresh-attendance', blockVirtualUserWrite, c.refreshAttendance);
 router.get('/:id/preview', c.preview);
+router.post('/:id/review', blockVirtualUserWrite, validateBody(reviewSchema), c.review);
+router.post('/:id/remap', blockVirtualUserWrite, validateBody(remapSchema), c.remap);
 router.post('/:id/revise', blockVirtualUserWrite, validateBody(reviseSchema), c.revise);
 
 export default router;

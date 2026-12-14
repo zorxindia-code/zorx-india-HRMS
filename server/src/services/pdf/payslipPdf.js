@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PdfPage, textWidth } from './simplePdf.js';
+import { NP_LABEL } from '../payrollImportService.js';
 
 const LOGO = fs.readFileSync(fileURLToPath(new URL('../../../assets/zorx-logo-payslip.jpg', import.meta.url)));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -59,7 +60,7 @@ function fit(text, maxWidth, size, bold) {
  * reference, publishedAt, publishedByName, preparedByName). EXCEL entries print the
  * sheet's own figures; MANUAL entries print their earnings/deduction lines.
  */
-export function payslipView(entry, { companyName = 'ZORX INDIA', npLabel = 'NP' } = {}) {
+export function payslipView(entry, { companyName = 'ZORX INDIA', npLabel = NP_LABEL, draft = false } = {}) {
   const e = entry.employeeSnapshot || {};
   const base = {
     companyName,
@@ -72,8 +73,10 @@ export function payslipView(entry, { companyName = 'ZORX INDIA', npLabel = 'NP' 
       ['Department', e.department || '-'],
       ['Designation', e.designation || '-'],
     ],
+    draft,
     approval: {
       preparedBy: entry.preparedByName || entry.publishedByName || '-',
+      reviewedBy: entry.reviewedByName || entry.review?.reviewedByName || '-',
       publishedBy: entry.publishedByName || '-',
       approvedAt: entry.publishedAt,
     },
@@ -140,8 +143,12 @@ export function renderPayslipView(v) {
   const W = R - L;
   let top = 34;
 
+  // DRAFT watermark first, so all content sits on top of it.
+  if (v.draft) pg.rotatedText('DRAFT', 120, 600, 35, { size: 150, bold: true, color: '#eef1f6' });
+
   // HEADER
   const logoH = pg.jpeg(LOGO, L, top, 112);
+  if (v.draft) pg.text('DRAFT - NOT ISSUED', R, top + 54, { size: 8.5, bold: true, color: '#c62828', align: 'right' });
   pg.text('SALARY PAYSLIP', R, top + 1, { size: 18, bold: true, color: INK, align: 'right' });
   pg.text(v.period, R, top + 24, { size: 11.5, bold: true, color: BLUEBERRY, align: 'right' });
   pg.text(`Ref. ${v.reference}`, R, top + 41, { size: 8.5, color: MUTED, align: 'right' });
@@ -232,7 +239,7 @@ export function renderPayslipView(v) {
   top += 46 + 14;
 
   // BANK INFORMATION + APPROVAL (side by side)
-  const boxH = 78;
+  const boxH = 92;
   const leftW = v.bank ? tableW : 0;
   if (v.bank) {
     pg.text('BANK INFORMATION', L, top, { size: 7.6, bold: true, color: DEEP });
@@ -249,15 +256,16 @@ export function renderPayslipView(v) {
   pg.rect(ax, top + 12, aw, boxH - 12, { fill: '#f6f9ff', stroke: RULE });
   const ap = [
     ['Prepared by (HR)', v.approval.preparedBy],
+    ['Reviewed by', v.approval.reviewedBy],
     ['Published by', v.approval.publishedBy],
-    ['Approved on', dateTimeIST(v.approval.approvedAt)],
+    ['Approved on', v.draft ? 'Not approved (draft)' : dateTimeIST(v.approval.approvedAt)],
   ];
   ap.forEach(([k, val], i) => {
     const y = top + 19 + i * 14;
     pg.text(k, ax + 9, y, { size: 8.2, color: MUTED });
     fitted(pg, val, ax + 96, y, aw - 104, 8.8, { bold: true, color: INK });
   });
-  pg.text(fit('Approved electronically in ZORX HRMS (not a digital signature).', aw - 18, 6.8, false), ax + 9, top + 19 + 3 * 14, { size: 6.8, color: MUTED });
+  pg.text(fit(v.draft ? 'Draft for review only - not a payslip.' : 'Approved electronically in ZORX HRMS (not a digital signature).', aw - 18, 6.8, false), ax + 9, top + 19 + 4 * 14, { size: 6.8, color: MUTED });
   top += boxH + 10;
 
   for (const line of [v.paymentLine, v.revisionNote, v.notes && `Note: ${v.notes}`].filter(Boolean)) {
@@ -272,14 +280,14 @@ export function renderPayslipView(v) {
   pg.text('PRIVATE & CONFIDENTIAL', L, footTop + 9, { size: 8, bold: true, color: INK });
   pg.text('This is a computer-generated payslip.', L, footTop + 21, { size: 7.5, color: MUTED });
   pg.text(`${v.companyName}  |  ${v.reference}`, R, footTop + 9, { size: 7.5, color: MUTED, align: 'right' });
-  pg.text(`Issued ${dateTimeIST(v.approval.approvedAt)}`, R, footTop + 21, { size: 7.5, color: MUTED, align: 'right' });
+  pg.text(v.draft ? 'DRAFT - not issued' : `Issued ${dateTimeIST(v.approval.approvedAt)}`, R, footTop + 21, { size: 7.5, color: v.draft ? '#c62828' : MUTED, align: 'right' });
 
   return pg.toBuffer({ title: `Payslip ${v.period} - ${v.employee[0][1]}`, author: v.companyName });
 }
 
 /** Backwards-compatible entry point: entry → PDF. */
-export function renderPayslipPdf(entry, { companyName = 'ZORX INDIA', publisherName = '', npLabel = 'NP' } = {}) {
-  const view = payslipView({ ...entry, publishedByName: entry.publishedByName || publisherName }, { companyName, npLabel });
+export function renderPayslipPdf(entry, { companyName = 'ZORX INDIA', publisherName = '', npLabel = NP_LABEL, draft = false } = {}) {
+  const view = payslipView({ ...entry, publishedByName: entry.publishedByName || publisherName }, { companyName, npLabel, draft });
   return renderPayslipView(view);
 }
 

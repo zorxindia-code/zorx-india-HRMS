@@ -63,7 +63,14 @@ const api = (t) => ({
   list: () => request(app).get('/api/payroll').set(bearer(t)).query({ period: PERIOD }),
   prepare: (ids) => request(app).post('/api/payroll/prepare').set(bearer(t)).send({ period: PERIOD, ...(ids ? { employeeIds: ids } : {}) }),
   update: (id, body) => request(app).patch(`/api/payroll/${id}`).set(bearer(t)).send(body),
-  publish: (ids) => request(app).post('/api/payroll/publish').set(bearer(t)).send({ ids, confirm: true }),
+  // Review is mandatory: HR reviews each record (current version) before publishing.
+  publish: async (ids) => {
+    for (const id of ids) {
+      const e = await PayrollEntry.findById(id).lean();
+      if (e?.status === 'DRAFT') await request(app).post(`/api/payroll/${id}/review`).set(bearer(t)).send({ version: e.version, confirm: true });
+    }
+    return request(app).post('/api/payroll/publish').set(bearer(t)).send({ ids, confirm: true });
+  },
   revise: (id, reason) => request(app).post(`/api/payroll/${id}/revise`).set(bearer(t)).send({ reason }),
   preview: (id) => request(app).get(`/api/payroll/${id}/preview`).set(bearer(t)).buffer(true).parse((res, cb) => { const c = []; res.on('data', (d) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c))); }),
 });

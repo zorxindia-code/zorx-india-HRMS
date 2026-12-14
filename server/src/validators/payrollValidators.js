@@ -12,6 +12,7 @@ export const prepareSchema = z.object({ period: PERIOD, employeeIds: z.array(ID)
 const rupees = z.number().min(0).max(1e9).nullable();
 const qty = z.number().min(0).max(1000).nullable();
 export const updateDraftSchema = z.object({
+  version: z.number().int().min(1).optional(), // the version the editor opened (stale saves are refused)
   earnings: z.array(line).max(10).optional(),
   deductions: z.array(line).max(10).optional(),
   // EXCEL drafts: the sheet's fields (rupees); revalidated on save, never corrected.
@@ -29,3 +30,5 @@ export const publishSchema = z.object({ ids: z.array(ID).min(1).max(500), confir
 export const reviseSchema = z.object({ reason: z.string().trim().min(5, 'Give the reason for the correction.').max(200) });
 
 export const matchRowSchema = z.object({ employeeId: ID });
+export const reviewSchema = z.object({ version: z.number().int().min(1), confirm: z.literal(true, { errorMap: () => ({ message: 'Confirm that you have verified the employee mapping, attendance details and salary information.' }) }), adjustmentReason: z.string().max(300).optional() });
+export const remapSchema = z.object({ employeeId: ID });

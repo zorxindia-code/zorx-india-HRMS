@@ -39,6 +39,9 @@ const revisionSchema = new mongoose.Schema(
     publishedAt: Date,
     publishedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     publishedByName: String,
+    reviewedByName: String,
+    reviewedAt: Date,
+    adjustmentReason: String,
     netPaise: Number,
     grossPaise: Number,
     reference: String,
@@ -50,7 +53,8 @@ const revisionSchema = new mongoose.Schema(
   { _id: false }
 );
 
-const issueSchema = new mongoose.Schema({ level: { type: String, enum: ['error', 'warning'] }, field: String, message: String }, { _id: false });
+// code CONSISTENCY = a totals mismatch, the only kind HR may approve as an audited adjustment.
+const issueSchema = new mongoose.Schema({ level: { type: String, enum: ['error', 'warning'] }, field: String, message: String, code: String }, { _id: false });
 
 // Values exactly as approved in HR's Excel sheet (source EXCEL). Money in paise.
 const excelSchema = new mongoose.Schema(
@@ -88,6 +92,27 @@ const payrollEntrySchema = new mongoose.Schema(
     excel: { type: excelSchema, default: undefined },
     bank: { type: bankSchema, default: undefined },
     issues: { type: [issueSchema], default: [] }, // validation of the current values; errors block publishing
+    // The values exactly as extracted from the Excel file (never changed by edits).
+    excelOriginal: { type: excelSchema, default: undefined },
+    bankOriginal: { type: bankSchema, default: undefined },
+    // Every saved change bumps the version and resets the review: only the version HR
+    // reviewed can be published (checked atomically when publishing).
+    version: { type: Number, default: 1 },
+    review: {
+      status: { type: String, enum: ['PENDING', 'REVIEWED'], default: 'PENDING' },
+      reviewedVersion: { type: Number, default: null },
+      reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      reviewedByName: { type: String, default: '' },
+      reviewedAt: { type: Date, default: null },
+    },
+    // An approved, audited exception for a totals mismatch (reason required).
+    adjustment: {
+      reason: { type: String, default: '' },
+      approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      approvedByName: { type: String, default: '' },
+      approvedAt: { type: Date, default: null },
+      version: { type: Number, default: null },
+    },
     preparedByName: { type: String, default: '' },
     revision: { type: Number, default: 1 },
     reference: { type: String, default: '' },

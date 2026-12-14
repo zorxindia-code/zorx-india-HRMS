@@ -71,7 +71,14 @@ async function person(email, role, first, last, code = '') {
   return { user, employee, token };
 }
 const upload = (token, buf, period = PERIOD) => request(app).post('/api/payroll/imports').set(bearer(token)).field('period', period).attach('file', buf, { filename: 'Salary Nov 2026.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-const publish = (token, ids) => request(app).post('/api/payroll/publish').set(bearer(token)).send({ ids: ids.map(String), confirm: true });
+// Review is mandatory: each record is reviewed (current version) before publishing.
+const publish = async (token, ids) => {
+  for (const id of ids) {
+    const e = await PayrollEntry.findById(id).lean();
+    if (e?.status === 'DRAFT' && !(e.review?.status === 'REVIEWED' && e.review.reviewedVersion === e.version)) await request(app).post(`/api/payroll/${id}/review`).set(bearer(token)).send({ version: e.version, confirm: true });
+  }
+  return request(app).post('/api/payroll/publish').set(bearer(token)).send({ ids: ids.map(String), confirm: true });
+};
 const entryOf = (emp) => PayrollEntry.findOne({ employeeId: emp.employee._id, period: PERIOD });
 const gridFiles = () => mongoose.connection.db.collection('documents.files').countDocuments({});
 
@@ -223,7 +230,7 @@ describe('Excel import: validation (flagged, never corrected)', () => {
     const e = await entryOf(asha);
     const r1 = await publish(hr.token, [e._id]);
     expect(r1.body.data[0]).toMatchObject({ ok: false });
-    expect(r1.body.data[0].message).toMatch(/NET SALARY/);
+    expect(r1.body.data[0].message).toMatch(/Not reviewed/); // the mismatch blocks the review itself
     expect((await entryOf(asha)).status).toBe('DRAFT');
     const fix = await request(app).patch(`/api/payroll/${e._id}`).set(bearer(hr.token)).send({ excel: { net: 26025.5 } });
     expect(fix.status).toBe(200);

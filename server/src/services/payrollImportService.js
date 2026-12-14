@@ -13,7 +13,7 @@ const COLUMN_ALIASES = {
   basic: ['BASICSALARY', 'BASIC'],
   workingDays: ['WD', 'WORKINGDAYS'],
   leave: ['LEAVE', 'LEAVES'],
-  np: ['NP'],
+  np: ['NP', 'NETPRESENT', 'NETPRESENTNP'],
   gross: ['GROSSSALARY', 'GROSS'],
   otHours: ['OTHOUR', 'OTHOURS', 'OTHRS'],
   otAllowance: ['OTALLOWANCE'],
@@ -29,7 +29,8 @@ const COLUMN_ALIASES = {
 export const TEMPLATE_HEADERS = ['SL NO.', 'NAME', 'EMPLOYEE CODE', 'BASIC SALARY', 'W.D', 'LEAVE', 'NP', 'GROSS SALARY', 'OT(hour)', 'OT ALLOWANCE', 'PUNCHING FINE', 'OTHER FINE', 'TOTAL DEDUCTION', 'NET SALARY', 'BANK NAME', 'BANK ACC', 'IFSC CODE', 'BRANCH'];
 const REQUIRED = ['name', 'basic', 'gross', 'totalDeduction', 'net'];
 const EXPECTED = ['basic', 'workingDays', 'leave', 'np', 'gross', 'otHours', 'otAllowance', 'punchingFine', 'otherFine', 'totalDeduction', 'net', 'bankName', 'bankAccount', 'ifsc', 'branch'];
-const LABEL = { basic: 'BASIC SALARY', workingDays: 'W.D', leave: 'LEAVE', np: 'NP', gross: 'GROSS SALARY', otHours: 'OT(hour)', otAllowance: 'OT ALLOWANCE', punchingFine: 'PUNCHING FINE', otherFine: 'OTHER FINE', totalDeduction: 'TOTAL DEDUCTION', net: 'NET SALARY', bankName: 'BANK NAME', bankAccount: 'BANK ACC', ifsc: 'IFSC CODE', branch: 'BRANCH', name: 'NAME', employeeCode: 'EMPLOYEE CODE' };
+export const NP_LABEL = 'Net Present (NP)';
+const LABEL = { basic: 'BASIC SALARY', workingDays: 'W.D', leave: 'LEAVE', np: NP_LABEL, gross: 'GROSS SALARY', otHours: 'OT(hour)', otAllowance: 'OT ALLOWANCE', punchingFine: 'PUNCHING FINE', otherFine: 'OTHER FINE', totalDeduction: 'TOTAL DEDUCTION', net: 'NET SALARY', bankName: 'BANK NAME', bankAccount: 'BANK ACC', ifsc: 'IFSC CODE', branch: 'BRANCH', name: 'NAME', employeeCode: 'EMPLOYEE CODE' };
 const MONEY = ['basic', 'gross', 'otAllowance', 'punchingFine', 'otherFine', 'totalDeduction', 'net'];
 const OPTIONAL_ZERO = ['otAllowance', 'punchingFine', 'otherFine']; // blank = 0 in this format
 const MAX_ROWS = 500;
@@ -39,6 +40,7 @@ const fieldFor = (header) => Object.keys(COLUMN_ALIASES).find((f) => COLUMN_ALIA
 export const normalizeName = (s) => String(s ?? '').toUpperCase().replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const issue = (level, field, message) => ({ level, field, message });
+const consistency = (field, message) => ({ level: 'error', field, message, code: 'CONSISTENCY' });
 
 /** A money cell → { paise | null, issues }. Values with more than 2 decimals are flagged, not hidden. */
 function money(cell, field) {
@@ -112,11 +114,11 @@ export function validateValues(v) {
   const has = (f) => Number.isInteger(v[`${f}Paise`]);
   if (has('totalDeduction')) {
     const fines = (v.punchingFinePaise || 0) + (v.otherFinePaise || 0);
-    if (fines !== v.totalDeductionPaise) issues.push(issue('error', 'totalDeduction', `TOTAL DEDUCTION (${(v.totalDeductionPaise / 100).toFixed(2)}) ≠ PUNCHING FINE + OTHER FINE (${(fines / 100).toFixed(2)}).`));
+    if (fines !== v.totalDeductionPaise) issues.push(consistency('totalDeduction', `TOTAL DEDUCTION (${(v.totalDeductionPaise / 100).toFixed(2)}) ≠ PUNCHING FINE + OTHER FINE (${(fines / 100).toFixed(2)}).`));
   }
   if (has('gross') && has('net') && has('totalDeduction')) {
     const expected = v.grossPaise + (v.otAllowancePaise || 0) - v.totalDeductionPaise;
-    if (expected !== v.netPaise) issues.push(issue('error', 'net', `NET SALARY (${(v.netPaise / 100).toFixed(2)}) ≠ GROSS + OT ALLOWANCE − TOTAL DEDUCTION (${(expected / 100).toFixed(2)}).`));
+    if (expected !== v.netPaise) issues.push(consistency('net', `NET SALARY (${(v.netPaise / 100).toFixed(2)}) ≠ GROSS + OT ALLOWANCE − TOTAL DEDUCTION (${(expected / 100).toFixed(2)}).`));
   }
   if (v.workingDays !== null && v.workingDays !== undefined && v.workingDays > 31) issues.push(issue('error', 'workingDays', 'W.D cannot exceed 31.'));
   if (v.bank?.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v.bank.ifsc)) issues.push(issue('warning', 'ifsc', `IFSC CODE "${v.bank.ifsc}" does not look like an Indian IFSC (e.g. SBIN0001234).`));

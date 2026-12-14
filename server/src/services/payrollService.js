@@ -119,6 +119,7 @@ export async function updateDraft(id, body, actor) {
   const entry = await PayrollEntry.findById(id);
   if (!entry) throw ApiError.notFound('Payroll entry not found.');
   if (entry.status !== 'DRAFT') throw ApiError.conflict('This payslip is published. Start a revision to correct it.');
+  if (body.version !== undefined && body.version !== entry.version) throw ApiError.conflict('This draft was changed by someone else since you opened it. Reload it and try again.');
   if (body.notes !== undefined) entry.notes = body.notes;
   if (body.paymentStatus !== undefined) entry.paymentStatus = body.paymentStatus;
   if (body.paymentDate !== undefined) entry.paymentDate = body.paymentDate ? new Date(`${body.paymentDate}T00:00:00+05:30`) : null;
@@ -149,7 +150,96 @@ export async function updateDraft(id, body, actor) {
   }
   entry.preparedBy = actor._id;
   entry.preparedByName = await userDisplayName(actor._id);
-  await entry.save();
+  resetReview(entry); // any change must be reviewed again
+  const { _id, __v, createdAt, updatedAt, ...fields } = entry.toObject();
+  const saved = await PayrollEntry.findOneAndUpdate({ _id, status: 'DRAFT', version: entry.version - 1 }, { $set: fields }, { new: true });
+  if (!saved) throw ApiError.conflict('This draft was changed by someone else. Reload it and try again.');
+  return saved;
+}
+
+/** A save makes a new version and clears any review/adjustment of the previous one. */
+function resetReview(entry) {
+  entry.version = (entry.version || 0) + (entry.isNew ? 0 : 1);
+  entry.review = { status: 'PENDING', reviewedVersion: null, reviewedBy: null, reviewedByName: '', reviewedAt: null };
+  entry.adjustment = { reason: '', approvedBy: null, approvedByName: '', approvedAt: null, version: null };
+  entry.lastPublishError = '';
+}
+
+const adjustmentApplies = (e) => Boolean(e.adjustment?.reason && e.adjustment.version === e.version);
+/** Errors that block publishing: a totals mismatch is excused only by an approved adjustment of this version. */
+export function blockingErrors(e) {
+  return (e.issues || []).filter((i) => i.level === 'error' && !(i.code === 'CONSISTENCY' && adjustmentApplies(e)));
+}
+
+/**
+ * The review column: PUBLISHED, PUBLISHING, FAILED (last publish failed), REQUIRES_CORRECTION
+ * (blocking errors), PENDING_REVIEW, REVIEWED (reviewed, warnings noted), READY_TO_PUBLISH.
+ */
+export function reviewState(e) {
+  if (e.status === 'PUBLISHED') return 'PUBLISHED';
+  if (e.status === 'PUBLISHING') return 'PUBLISHING';
+  if (e.lastPublishError) return 'FAILED';
+  if (blockingErrors(e).length) return 'REQUIRES_CORRECTION';
+  const reviewed = e.review?.status === 'REVIEWED' && e.review.reviewedVersion === e.version;
+  if (!reviewed) return 'PENDING_REVIEW';
+  return (e.issues || []).some((i) => i.level === 'warning') || adjustmentApplies(e) ? 'REVIEWED' : 'READY_TO_PUBLISH';
+}
+export const isPublishable = (e) => ['REVIEWED', 'READY_TO_PUBLISH', 'FAILED'].includes(reviewState({ ...e, lastPublishError: '' })) && e.status === 'DRAFT';
+
+/**
+ * HR confirms this exact version (employee mapping, attendance and salary). Requires the
+ * explicit confirmation, no blocking errors — or, for a totals mismatch only, an
+ * adjustment reason, which is recorded and audited.
+ */
+export async function markReviewed(id, { version, confirm, adjustmentReason }, actor) {
+  if (confirm !== true) throw ApiError.badRequest('Confirm that you have verified the employee mapping, attendance details and salary information.');
+  const entry = await PayrollEntry.findById(id);
+  if (!entry) throw ApiError.notFound('Payroll entry not found.');
+  if (entry.status !== 'DRAFT') throw ApiError.conflict('Only a draft can be reviewed.');
+  if (entry.version !== version) throw ApiError.conflict('This draft changed since you opened it. Reload and review again.');
+  const name = await userDisplayName(actor._id);
+  const errors = (entry.issues || []).filter((i) => i.level === 'error');
+  const mismatches = errors.filter((i) => i.code === 'CONSISTENCY');
+  if (errors.length > mismatches.length) throw ApiError.badRequest(`Fix ${errors.length - mismatches.length} error(s) first: ${errors.find((i) => i.code !== 'CONSISTENCY').message}`);
+  const set = { 'review.status': 'REVIEWED', 'review.reviewedVersion': version, 'review.reviewedBy': actor._id, 'review.reviewedByName': name, 'review.reviewedAt': new Date(), lastPublishError: '' };
+  if (mismatches.length) {
+    const reason = String(adjustmentReason || '').trim();
+    if (reason.length < 10) throw ApiError.badRequest(`The totals do not add up (${mismatches[0].message}). Correct them, or approve them as an adjustment with a reason (at least 10 characters).`);
+    Object.assign(set, { 'adjustment.reason': reason.slice(0, 300), 'adjustment.approvedBy': actor._id, 'adjustment.approvedByName': name, 'adjustment.approvedAt': new Date(), 'adjustment.version': version });
+  }
+  const updated = await PayrollEntry.findOneAndUpdate({ _id: id, status: 'DRAFT', version }, { $set: set }, { new: true });
+  if (!updated) throw ApiError.conflict('This draft changed since you opened it. Reload and review again.');
+  await recordAudit({
+    actorId: actor._id,
+    action: mismatches.length ? 'PAYROLL_ADJUSTMENT_APPROVED' : 'PAYROLL_REVIEWED',
+    targetType: 'PayrollEntry',
+    targetId: updated._id,
+    description: `Reviewed payroll ${updated.period} (version ${version})${mismatches.length ? `; approved totals adjustment: ${set['adjustment.reason']}` : ''}`,
+  });
+  return updated;
+}
+
+/** Re-maps a DRAFT to another employee (wrong match). The review starts again. */
+export async function remapEntry(id, employeeId, actor) {
+  const entry = await PayrollEntry.findById(id);
+  if (!entry) throw ApiError.notFound('Payroll entry not found.');
+  if (entry.status !== 'DRAFT' || entry.revision > 1) throw ApiError.conflict('Only a first draft can be moved to another employee.');
+  const employee = await Employee.findById(employeeId).select('firstName lastName employeeCode').lean();
+  if (!employee) throw ApiError.badRequest('Employee not found.');
+  if (String(employee._id) === String(entry.employeeId)) return entry;
+  if (await PayrollEntry.exists({ employeeId: employee._id, period: entry.period })) throw ApiError.conflict('That employee already has payroll for this month.');
+  const from = entry.employeeId;
+  entry.employeeId = employee._id;
+  entry.issues = (entry.issues || []).filter((i) => i.field !== 'name').concat([{ level: 'warning', field: 'name', message: `Mapped by HR to ${employeeName(employee)}${employee.employeeCode ? ` (${employee.employeeCode})` : ''}.` }]);
+  resetReview(entry);
+  try {
+    await entry.save();
+  } catch (err) {
+    if (err?.code === 11000) throw ApiError.conflict('That employee already has payroll for this month.');
+    throw err;
+  }
+  if (entry.importId) await PayrollImport.updateOne({ _id: entry.importId, 'rows.entryId': entry._id }, { $set: { 'rows.$.employeeId': employee._id } });
+  await recordAudit({ actorId: actor._id, action: 'PAYROLL_REMAPPED', targetType: 'PayrollEntry', targetId: entry._id, description: `Payroll ${entry.period} moved from employee ${from} to ${employeeName(employee)}` });
   return entry;
 }
 
@@ -189,8 +279,9 @@ async function printable(entry, { publishedAt = new Date(), publisher = null } =
 }
 
 function assertReady(entry) {
+  if (!(entry.review?.status === 'REVIEWED' && entry.review.reviewedVersion === entry.version)) throw ApiError.badRequest('Not reviewed: open the record and "Save & Mark as Reviewed" first.');
   if (entry.source === 'EXCEL') {
-    const errors = (entry.issues || []).filter((i) => i.level === 'error');
+    const errors = blockingErrors(entry);
     if (errors.length) throw ApiError.badRequest(`Fix ${errors.length} validation error(s) first: ${errors[0].message}`);
     return;
   }
@@ -205,8 +296,9 @@ export async function previewPdf(id, actor) {
   if (!entry) throw ApiError.notFound('Payroll entry not found.');
   if (entry.status !== 'DRAFT') throw ApiError.conflict('Open the published payslip instead.');
   const p = await printable(entry, { publishedAt: new Date(), publisher: actor.email });
-  const data = { ...p.data, reference: `${p.data.reference} (PREVIEW)`, publishedByName: 'Preview - not issued', preparedByName: entry.preparedByName || '-' };
-  return { buffer: renderPayslipPdf(data, { companyName: p.office.officeName || 'ZORX INDIA' }), name: `${p.data.reference}-preview.pdf` };
+  const reviewed = entry.review?.status === 'REVIEWED' && entry.review.reviewedVersion === entry.version;
+  const data = { ...p.data, publishedByName: 'Not published (draft)', preparedByName: entry.preparedByName || '-', reviewedByName: reviewed ? entry.review.reviewedByName : 'Pending review', publishedAt: null };
+  return { buffer: renderPayslipPdf(data, { companyName: p.office.officeName || 'ZORX INDIA', draft: true }), name: `${p.data.reference}-DRAFT-v${entry.version}.pdf` };
 }
 
 const CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
@@ -232,20 +324,27 @@ export async function publishEntries(ids, actor) {
     try {
       const now = new Date();
       claimed = await PayrollEntry.findOneAndUpdate(
-        { _id: id, $or: [{ status: 'DRAFT' }, { status: 'PUBLISHING', publishingAt: { $lt: new Date(now.getTime() - CLAIM_TIMEOUT_MS) } }] },
+        // Only the exact version HR reviewed can be claimed (an edit bumps the version).
+        { _id: id, 'review.status': 'REVIEWED', $expr: { $eq: ['$version', '$review.reviewedVersion'] }, $or: [{ status: 'DRAFT' }, { status: 'PUBLISHING', publishingAt: { $lt: new Date(now.getTime() - CLAIM_TIMEOUT_MS) } }] },
         { $set: { status: 'PUBLISHING', publishingAt: now, lastPublishError: '' } },
         { new: true }
       );
       if (!claimed) {
         const current = await PayrollEntry.findById(id).select('status reference').lean();
         if (!current) throw ApiError.notFound('Payroll entry not found.');
-        results.push(current.status === 'PUBLISHED' ? { id: String(id), ok: true, alreadyPublished: true, reference: current.reference } : { id: String(id), ok: false, message: 'Being published by another request. Try again in a moment.' });
+        results.push(
+          current.status === 'PUBLISHED'
+            ? { id: String(id), ok: true, alreadyPublished: true, reference: current.reference }
+            : current.status === 'PUBLISHING'
+              ? { id: String(id), ok: false, message: 'Being published by another request. Try again in a moment.' }
+              : { id: String(id), ok: false, message: 'Not reviewed, or changed since it was reviewed. Review it before publishing.' }
+        );
         continue;
       }
       assertReady(claimed);
       const publishedAt = new Date();
       const p = await printable(claimed, { publishedAt, publisher: publisherName });
-      const pdf = renderPayslipPdf({ ...p.data, publishedByName: publisherName, preparedByName: claimed.preparedByName || publisherName }, { companyName: p.office.officeName || 'ZORX INDIA' });
+      const pdf = renderPayslipPdf({ ...p.data, publishedByName: publisherName, preparedByName: claimed.preparedByName || publisherName, reviewedByName: claimed.review?.reviewedByName || '' }, { companyName: p.office.officeName || 'ZORX INDIA' });
       stored = await storeDocumentFile({ buffer: pdf, mimetype: 'application/pdf', size: pdf.length, originalname: `${p.data.reference}.pdf` });
 
       const key = { employeeId: claimed.employeeId, documentType: DOCUMENT_TYPE.PAYSLIP, payslipPeriod: claimed.period };
@@ -258,7 +357,7 @@ export async function publishEntries(ids, actor) {
         { _id: claimed._id, status: 'PUBLISHING', publishingAt: claimed.publishingAt },
         {
           $set: { status: 'PUBLISHED', publishingAt: null, reference: p.data.reference, employeeSnapshot: p.data.employeeSnapshot, publishedBy: actor._id, publishedByName: publisherName, publishedAt, payslipDocumentId: doc._id },
-          $push: { revisions: { revision: claimed.revision, publishedAt, publishedBy: actor._id, publishedByName: publisherName, netPaise: claimed.netPaise, grossPaise: claimed.grossPaise, reference: p.data.reference, fileId: stored.storedFileName, previousFileId: previous?.storedFileName || null, reason: claimed.revisionReason || '' } },
+          $push: { revisions: { revision: claimed.revision, publishedAt, publishedBy: actor._id, publishedByName: publisherName, netPaise: claimed.netPaise, grossPaise: claimed.grossPaise, reference: p.data.reference, fileId: stored.storedFileName, previousFileId: previous?.storedFileName || null, reason: claimed.revisionReason || '', reviewedByName: claimed.review?.reviewedByName || '', reviewedAt: claimed.review?.reviewedAt || null, adjustmentReason: adjustmentApplies(claimed) ? claimed.adjustment.reason : '' } },
         },
         { new: true }
       );
@@ -290,7 +389,7 @@ export async function publishEntries(ids, actor) {
 
 /** Re-opens a PUBLISHED entry as a new DRAFT revision (audited). The employee keeps seeing the published payslip until the revision is published. */
 export async function startRevision(id, reason, actor) {
-  const entry = await PayrollEntry.findOneAndUpdate({ _id: id, status: 'PUBLISHED' }, { $set: { status: 'DRAFT', revisionReason: reason }, $inc: { revision: 1 } }, { new: true });
+  const entry = await PayrollEntry.findOneAndUpdate({ _id: id, status: 'PUBLISHED' }, { $set: { status: 'DRAFT', revisionReason: reason, 'review.status': 'PENDING', 'review.reviewedVersion': null, 'adjustment.reason': '', 'adjustment.version': null }, $inc: { revision: 1, version: 1 } }, { new: true });
   if (!entry) throw ApiError.conflict('Only a published payslip can be revised.');
   await recordAudit({ actorId: actor._id, action: 'PAYROLL_REVISION_STARTED', targetType: 'PayrollEntry', targetId: entry._id, description: `Revision ${entry.revision} started for ${entry.period}: ${reason}` });
   return entry;
@@ -310,6 +409,9 @@ async function draftFromRow(row, imp, employee, existing, preparedBy, preparedBy
   entry.source = 'EXCEL';
   entry.importId = imp._id;
   entry.bank = row.values.bank;
+  entry.excelOriginal = rowValuesToExcel(row); // kept as extracted, never edited
+  entry.bankOriginal = row.values.bank;
+  resetReview(entry);
   entry.payableDays = null;
   applyExcel(entry, rowValuesToExcel(row));
   const seen = new Set();

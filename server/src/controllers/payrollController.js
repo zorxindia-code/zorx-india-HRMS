@@ -17,7 +17,7 @@ export const listPayroll = asyncHandler(async (req, res) => {
     PayrollEntry.find({ period }).select('-revisions.fileId').lean(),
     Employee.find({ status: 'ACTIVE' }).select('firstName lastName employeeCode designation departmentId').populate('departmentId', 'name').sort({ firstName: 1, lastName: 1 }).lean(),
   ]);
-  const byEmployee = new Map(entries.map((e) => [String(e.employeeId), e]));
+  const byEmployee = new Map(entries.map((e) => [String(e.employeeId), { ...e, reviewState: payroll.reviewState(e), blockingErrors: payroll.blockingErrors(e).length }]))
   // Employees who left after their entry was created still appear with it.
   const extraIds = entries.filter((e) => !employees.some((x) => String(x._id) === String(e.employeeId))).map((e) => e.employeeId);
   const extra = extraIds.length ? await Employee.find({ _id: { $in: extraIds } }).select('firstName lastName employeeCode designation departmentId').populate('departmentId', 'name').lean() : [];
@@ -33,7 +33,8 @@ export const prepare = asyncHandler(async (req, res) => {
 export const update = asyncHandler(async (req, res) => {
   if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
   const body = { ...req.body, earnings: toPaise(req.body.earnings), deductions: toPaise(req.body.deductions) };
-  sendSuccess(res, { message: 'Draft saved.', data: await payroll.updateDraft(req.params.id, body, req.user) });
+  const saved = await payroll.updateDraft(req.params.id, body, req.user);
+  sendSuccess(res, { message: 'Draft saved. Review it again before publishing.', data: { ...saved.toObject(), reviewState: payroll.reviewState(saved) } });
 });
 
 export const refreshAttendance = asyncHandler(async (req, res) => {
@@ -87,4 +88,15 @@ export const listImports = asyncHandler(async (req, res) => {
 export const matchRow = asyncHandler(async (req, res) => {
   if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Import not found.');
   sendSuccess(res, { message: 'Row matched and draft prepared.', data: importView(await payroll.resolveImportRow(req.params.id, req.params.rowNumber, req.body.employeeId, req.user)) });
+});
+
+export const review = asyncHandler(async (req, res) => {
+  if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
+  const e = await payroll.markReviewed(req.params.id, req.body, req.user);
+  sendSuccess(res, { message: 'Marked as reviewed.', data: { ...e.toObject(), reviewState: payroll.reviewState(e) } });
+});
+
+export const remap = asyncHandler(async (req, res) => {
+  if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
+  sendSuccess(res, { message: 'Employee mapping changed. Review the record again.', data: await payroll.remapEntry(req.params.id, req.body.employeeId, req.user) });
 });

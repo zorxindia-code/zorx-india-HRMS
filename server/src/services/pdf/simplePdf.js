@@ -71,6 +71,13 @@ export class PdfPage {
     return w;
   }
 
+  /** Text rotated by `deg` degrees around its start point (used for the DRAFT watermark). */
+  rotatedText(str, x, top, deg, { size = 10, bold = false, color = '#0f172a' } = {}) {
+    const r = (deg * Math.PI) / 180;
+    const [c, sn] = [Math.cos(r), Math.sin(r)];
+    this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${num(size)} Tf ${rgb(color)} rg ${num(c)} ${num(sn)} ${num(-sn)} ${num(c)} ${num(x)} ${num(this.y(top))} Tm (${esc(str)}) Tj ET`);
+  }
+
   line(x1, top1, x2, top2, { color = '#cbd5e1', width = 0.75 } = {}) {
     this.ops.push(`${rgb(color)} RG ${num(width)} w ${num(x1)} ${num(this.y(top1))} m ${num(x2)} ${num(this.y(top2))} l S`);
   }
