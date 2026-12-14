@@ -6,6 +6,7 @@ import { getErrorMessage } from '../../services/apiClient.js';
 import { useToast } from '../../hooks/useToast.js';
 import { formatDate } from '../../utils/formatters.js';
 import { payslipPeriodLabel, payslipFileName } from '../../features/payslips/payslipFormat.js';
+import { formatPaise } from '../../features/payroll/payrollFormat.js';
 
 /** The signed-in employee's own payslips (the server only ever returns theirs). */
 export function Payslips() {
@@ -100,7 +101,11 @@ export function Payslips() {
                 </span>
                 <div className="min-w-0">
                   <p className="text-base font-bold text-slate-900 truncate">{payslipPeriodLabel(slip.payslipPeriod)}</p>
-                  <p className="text-xs text-slate-500">Issued {formatDate(slip.updatedAt || slip.createdAt)}</p>
+                  {slip.netPaise !== undefined && <p className="text-sm font-bold text-brand-800 tabular-nums">Net {formatPaise(slip.netPaise)}</p>}
+                  <p className="text-xs text-slate-500">
+                    Published {formatDate(slip.publishedAt || slip.updatedAt || slip.createdAt)}
+                    {slip.publishedByName ? ` by ${slip.publishedByName}` : ''}
+                  </p>
                 </div>
               </div>
               {/* Full-width buttons on phones; inline from sm up. */}

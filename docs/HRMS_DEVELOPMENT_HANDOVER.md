@@ -55,6 +55,7 @@ About 19 employees. Added subscription cost: **$0**.
 | `9401edf` | Payroll: drafts, publish, revisions, single-page PDF payslip (no new dependency) |
 | `4a3d8f7` | UI: payroll, payslip filters, attendance-rule and check-out settings; Salary tab consolidated |
 | `a6d9fd4` | Labels always linked to their fields; payroll editor layout; E2E for payroll and attendance |
+| `dde93e6` | Excel payroll import, validation, matching, retry-safe publishing, new payslip layout |
 | (next) | Docs: this handover and the sample payslip |
 
 ## Feature: attendance rules (inactive until a Super Admin enables them)
@@ -122,20 +123,57 @@ Code: `server/src/services/attendancePolicyService.js`. Settings: **Office Setti
 - **Employees:** they see only their own payslips, filter by year and month, and can preview or download.
 - **Salary Report:** the tab is removed. It contained only check-in/out and overtime, which are now in the Attendance Report and the attendance export. The `/api/reports/salary` endpoint is kept for compatibility.
 
+## Feature: Excel payroll → PDF payslips (Payroll & Payslips → Monthly payroll → Import payroll Excel)
+
+- **Format:** HR's existing sheet, unchanged: `SL NO., NAME, BASIC SALARY, W.D, LEAVE, NP, GROSS SALARY, OT(hour), OT ALLOWANCE, PUNCHING FINE, OTHER FINE, TOTAL DEDUCTION, NET SALARY, BANK NAME, BANK ACC, IFSC CODE, BRANCH`.
+  - An optional `EMPLOYEE CODE` column is supported.
+  - The template download uses this order.
+  - The header row is found below title rows; totals rows are skipped.
+  - Column names are matched ignoring case, spaces and punctuation.
+- **Reader:** `server/src/utils/xlsx.js`, in-repo, no dependency.
+  - Values are read as stored text, so `00123…` keeps its leading zeros.
+  - Formula results are used; formulas saved without a result are reported.
+  - Size-bounded.
+- **Matching:** each row resolves to ONE employee, by `EMPLOYEE CODE` if present, otherwise by full name (case, spaces and dots ignored).
+  - Several matches = AMBIGUOUS; none = UNMATCHED. Neither is ever guessed: HR picks the employee in the import table.
+  - Duplicate rows for one employee are flagged and get no draft.
+  - A month already published is refused for that row; use **Correct**, and the next import revises it.
+- **Validation:** flagged, **never corrected**. Errors block publishing.
+  - Rules for this format: TOTAL DEDUCTION = PUNCHING FINE + OTHER FINE, and NET = GROSS + OT ALLOWANCE − TOTAL DEDUCTION.
+  - Also checked: missing, text or negative amounts; more than 2 decimals (warning); a bank number lost to scientific notation; IFSC shape (warning).
+  - BASIC SALARY is reference only and never added. NP is kept exactly as written; its label stays "NP" until HR confirms its meaning.
+- **Bank account:** only `XXXX…1234` and the last 4 digits are stored. The full number is never persisted or printed.
+- **Publishing (retry-safe):**
+  - Sequence: claim → PDF → GridFS → the employee's one `PAYSLIP` record → PUBLISHED → notification.
+  - Any failure restores the employee's previous file (for example an uploaded PDF) and returns the entry to DRAFT with `lastPublishError`.
+  - Publishing again reports "already published".
+  - Published PDFs are stored once and never regenerated on download.
+- **PDF:** about 13 KB, one A4 page, brand colours, logo.
+  - Sections: employee, attendance (W.D, leave, NP, OT hours), earnings and deductions, net, bank (masked), approval, private and confidential.
+  - Approval shows the prepared-by HR user, the actual publisher, and the date/time in IST, marked "Approved electronically… (not a digital signature)". No signature image is configured.
+  - Samples (synthetic): `docs/samples/sample-excel-payslip-synthetic.pdf` and `.png`.
+- **Employees:** they see only their own payslips, with net salary, published date and publisher, preview and download. Responses are `no-store`.
+
 ## Tests (14 Dec 2026, feature branch)
 
 | | Result |
 |---|---|
-| Server, full run | **772/772**, 54 suites (debug run) |
+| Server, full run | 780/787 (55 suites); the 7 failures are the known flake below, and those 3 suites pass alone (63/63) |
+| Server, focused | `payrollImport` 15/15, `payroll` 9/9, `payslips`, `documentStorage` |
 | Client | **168/168**, ESLint clean, production build OK |
-| Browser E2E | **44/44**: `cache-session` 10, `flows` 27, `payroll-attendance` 7, on two local Render-entry backends sharing one replica set |
+| Browser E2E | **49/49**: `cache-session` 10, `flows` 27, `payroll-attendance` 7, `excel-payroll` 5, on two local Render-entry backends sharing one replica set |
 
 New server suites:
 - `attendancePolicy`: boundary table for a normal employee and a 17:20 override, real punches, totals
 - `adminAttendanceList`
 - `payroll`: permissions, sums, one-page PDF, bulk publish, isolation, revisions, restart persistence, races
 
-**Known intermittent test failure** (seen in 2 of 4 full runs, never reproduced alone, under load, or while traced):
+**Known intermittent test failure** (seen in 3 of 5 full runs; the affected suites always pass alone).
+- **Latest evidence (14 Dec):** `MongoNetworkTimeoutError: connection <monitor> … timed out`, followed by `PoolClearedOnNetworkError`. The test's own in-memory `mongod` stopped answering for over 10 s, and one suite took 128 s.
+- **Host state at the time:** swap activity on the machine. No orphaned test databases were found.
+- **Conclusion:** a test-environment problem, not application logic.
+
+Earlier observations:
 - **Symptoms:** a few sign-ins return no data and existing routes answer 404 in one or two consecutive suites (`defaultWfh`, `persistentSession`, `onsiteWork`; earlier `sickLeaveEligibility`).
 - **Interpretation:** the test's in-memory database briefly returning no data. It is not reproducible as an authentication defect.
 - **Still open:** the root cause is not diagnosed.
@@ -145,7 +183,7 @@ New server suites:
 1. **Storage PR.** Follow `docs/STORAGE_DEPLOYMENT_CHECKLIST.md`: fresh backup, file inventory, capacity check, approval of the index `one_payslip_per_employee_month`.
 2. **Performance PR.** Follow `docs/PERFORMANCE_DEPLOYMENT_CHECKLIST.md`.
 3. **Feature PR**, opened after 1 and 2 are merged, so the diff shows only the feature commits.
-   - **New collection and indexes** (built on startup; need approval): `payrollentries` with unique `one_payroll_per_employee_month` and `period_1_status_1`.
+   - **New collections and indexes** (built on startup; need approval): `payrollentries` with unique `one_payroll_per_employee_month` and `period_1_status_1`; `payrollimports` with `period_1_createdAt_-1`.
    - **New fields:** Attendance, Employee (`checkoutOverrides`) and OfficeSettings (`attendancePolicy`). They are additive; older builds ignore them.
    - **No behaviour change until enabled:** the attendance rules stay off until a Super Admin enables them with a date.
    - **Smoke tests:**
@@ -167,7 +205,9 @@ New server suites:
 2. **After deploy:** HR sets Shijin P's 17:20 override (record `_id 6aabba950573c80dc46eb6bc`). It is effective from a date the owner chooses.
 3. **Open the three PRs, in order;** owner approval is needed for merges and deploys.
 4. **Measure one real payslip PDF's size** for capacity planning. Generated payslips are about 13 KB, so 19 × 12 ≈ 3 MB a year.
-5. **HR re-uploads the 8 lost profile pictures** after the storage release.
-6. **Optional, owner's call:** delete `sample_mflix` and the old `zorx_ms_staging` from Cluster0, which frees about 156 MB.
-7. **Find the cause of the intermittent server-test failure** (see Tests).
-8. **Later:** remove `API_RATE_LIMIT=20000` from the paused staging API project.
+5. **HR to confirm what NP means** and its label; it is printed as "NP" until then.
+6. **HR to check the sample payslip** (`docs/samples/sample-excel-payslip-synthetic.pdf`) and try one real Excel export on a local or staging stack before the first live month. Never upload real salaries to production before deploy approval.
+7. **HR re-uploads the 8 lost profile pictures** after the storage release.
+8. **Optional, owner's call:** delete `sample_mflix` and the old `zorx_ms_staging` from Cluster0, which frees about 156 MB.
+9. **Find the cause of the intermittent server-test failure** (see Tests).
+10. **Later:** remove `API_RATE_LIMIT=20000` from the paused staging API project.

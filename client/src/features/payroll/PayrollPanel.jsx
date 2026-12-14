@@ -11,10 +11,11 @@ import * as documentService from '../../services/documentService.js';
 import { getErrorMessage } from '../../services/apiClient.js';
 import { useToast } from '../../hooks/useToast.js';
 import { currentPayslipPeriod, payslipPeriodLabel } from '../payslips/payslipFormat.js';
+import { formatPaise, errorsOf } from './payrollFormat.js';
+import { PayrollImportCard } from './PayrollImportCard.jsx';
+import { ExcelDraftEditor } from './ExcelDraftEditor.jsx';
 
 const name = (e) => `${e?.firstName || ''} ${e?.lastName || ''}`.trim() || '—';
-/** 3300050 → "₹33,000.50" (display only; the server stores whole paise). */
-const formatPaise = (p) => `₹${((p || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const toLines = (lines = []) => lines.map((l) => ({ label: l.label, amount: String((l.amountPaise || 0) / 100) }));
 const sumLines = (lines) => lines.reduce((s, l) => s + Math.round((Number(l.amount) || 0) * 100), 0);
 
@@ -60,7 +61,8 @@ export function PayrollPanel() {
     }
   };
 
-  const drafts = rows.filter((r) => r.entry?.status === 'DRAFT');
+  // Only drafts without validation errors can be selected (the server enforces it too).
+  const drafts = rows.filter((r) => r.entry?.status === 'DRAFT' && !errorsOf(r.entry.issues).length);
   const publishable = [...selected].filter((id) => drafts.some((r) => r.entry._id === id));
 
   const columns = [
@@ -68,7 +70,7 @@ export function PayrollPanel() {
       key: 'select',
       header: '',
       render: (r) =>
-        r.entry?.status === 'DRAFT' ? (
+        r.entry?.status === 'DRAFT' && !errorsOf(r.entry.issues).length ? (
           <input
             type="checkbox"
             aria-label={`Select ${name(r.employee)}`}
@@ -87,9 +89,18 @@ export function PayrollPanel() {
       key: 'status',
       header: 'Status',
       render: (r) =>
-        !r.entry ? <span className="text-xs font-semibold text-slate-400">Not prepared</span> : r.entry.status === 'PUBLISHED' ? <span className="text-xs font-bold text-emerald-700">Published{r.entry.revision > 1 ? ` (rev. ${r.entry.revision})` : ''}</span> : <span className="text-xs font-bold text-amber-700">Draft{r.entry.revision > 1 ? ` — revision ${r.entry.revision}` : ''}</span>,
+        !r.entry ? (
+          <span className="text-xs font-semibold text-slate-400">Not prepared</span>
+        ) : (
+          <div className="text-xs">
+            {r.entry.status === 'PUBLISHED' ? <span className="font-bold text-emerald-700">Published{r.entry.revision > 1 ? ` (rev. ${r.entry.revision})` : ''}</span> : <span className="font-bold text-amber-700">Draft{r.entry.revision > 1 ? ` — revision ${r.entry.revision}` : ''}</span>}
+            {r.entry.source === 'EXCEL' && <span className="ml-1.5 rounded bg-slate-100 px-1 py-px text-[10px] font-bold text-slate-600">EXCEL</span>}
+            {r.entry.status === 'DRAFT' && errorsOf(r.entry.issues).length > 0 && <p className="text-red-700 font-semibold">{errorsOf(r.entry.issues).length} error(s): open Edit</p>}
+            {r.entry.status === 'DRAFT' && r.entry.lastPublishError && <p className="text-red-700">Last publish failed: {r.entry.lastPublishError}</p>}
+          </div>
+        ),
     },
-    { key: 'payable', header: 'Payable days', render: (r) => r.entry?.payableDays ?? '—' },
+    { key: 'payable', header: 'Days', render: (r) => (r.entry?.source === 'EXCEL' ? `W.D ${r.entry.excel?.workingDays ?? '—'}` : r.entry?.payableDays ?? '—') },
     { key: 'gross', header: 'Gross', render: (r) => (r.entry ? formatPaise(r.entry.grossPaise) : '—') },
     { key: 'net', header: 'Net', render: (r) => (r.entry ? <b>{formatPaise(r.entry.netPaise)}</b> : '—') },
     {
@@ -127,18 +138,20 @@ export function PayrollPanel() {
         </Button>
         {drafts.length > 0 && (
           <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setSelected(new Set(drafts.map((r) => r.entry._id)))}>
-            Select all drafts
+            Select all drafts without errors
           </button>
         )}
       </div>
-      <p className="text-xs text-slate-500 mb-3">Amounts are entered by HR; the app only adds them up. Attendance figures come from the Attendance Report and are frozen when a payslip is published.</p>
+      <PayrollImportCard period={period} onImported={load} />
+      <p className="text-xs text-slate-500 mb-3">Amounts come from HR (Excel import or manual entry); the app never recalculates approved values. Everything is frozen when a payslip is published.</p>
       {error ? (
         <p role="alert" className="inline-flex items-center gap-1.5 text-sm font-semibold text-red-600"><AlertTriangle size={15} /> {error}</p>
       ) : (
         <Table columns={columns} data={rows} loading={loading} emptyState={<EmptyState title="No active employees" />} />
       )}
 
-      {editing && <DraftEditor row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+      {editing && editing.entry.source === 'EXCEL' && <ExcelDraftEditor row={editing} onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />}
+      {editing && editing.entry.source !== 'EXCEL' && <DraftEditor row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
 
       <ConfirmDialog
         open={confirmPublish}
