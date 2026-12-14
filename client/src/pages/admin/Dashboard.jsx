@@ -37,6 +37,7 @@ import { AttendanceWidget } from '../../features/attendance/AttendanceWidget.jsx
 import { WorkingHoursCard } from '../../features/attendance/WorkingHoursCard.jsx';
 import { useTodayAttendance } from '../../features/attendance/useTodayAttendance.js';
 import * as dashboardService from '../../services/dashboardService.js';
+import { peekRead } from '../../services/readCache.js';
 import { formatDate, formatDateTime } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
 import { useAuth } from '../../hooks/useAuth.js';
@@ -73,7 +74,8 @@ export function AdminDashboard() {
   const isHr = user?.role === 'ADMIN';
   const reducedMotion = usePrefersReducedMotion();
 
-  const [data, setData] = useState(null);
+  // Opened again: the last figures show at once while fresh ones load (readCache snapshot).
+  const [data, setData] = useState(() => peekRead('dashboard/admin', { range: 'all' }) ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [range, setRange] = useState('all');
@@ -133,10 +135,17 @@ export function AdminDashboard() {
   const animatedCompletionRate = useCountUp(summary.completionRate, 700);
 
   if (loading && !data) {
+    // The HR punch station is the SECOND child here and in the loaded layout below, so
+    // React keeps the same instance when the analytics arrive: it starts loading today's
+    // attendance at once (it used to mount only after the dashboard data — a second,
+    // sequential request — and then fetch today's record again).
     return (
-      <div className="space-y-6 pb-8">
-        <div className="h-24 bg-slate-100 rounded-3xl animate-pulse" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      // Spacing, header height (98 px at desktop width) and stat-grid gap match the loaded
+      // layout, so nothing below moves when the analytics arrive.
+      <div className="space-y-8 pb-8">
+        <div className="h-[98px] bg-slate-100 rounded-3xl animate-pulse" />
+        {isHr && <MyPunchStation />}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <CardSkeleton key={i} />
           ))}

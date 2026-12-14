@@ -10,6 +10,7 @@ import { EmptyState } from '../../components/EmptyState.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
 import { useLiveClock } from '../../hooks/useLiveClock.js';
 import * as taskService from '../../services/taskService.js';
+import { peekRead } from '../../services/readCache.js';
 import * as announcementService from '../../services/announcementService.js';
 import { formatDate } from '../../utils/formatters.js';
 import { useMobileShell } from '../../context/MobileShellContext.jsx';
@@ -78,8 +79,9 @@ export function Dashboard() {
   const employee = user?.employee;
   const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
-  const [tasks, setTasks] = useState([]);
-  const [tasksLoading, setTasksLoading] = useState(true);
+  // Opened again: the last task list shows at once while fresh data loads (readCache snapshot).
+  const [tasks, setTasks] = useState(() => peekRead('tasks/me', {}) ?? []);
+  const [tasksLoading, setTasksLoading] = useState(() => peekRead('tasks/me', {}) === undefined);
   const [announcements, setAnnouncements] = useState([]);
   const [announcementsLoading, setAnnouncementsLoading] = useState(true);
 

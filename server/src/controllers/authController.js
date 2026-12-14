@@ -25,6 +25,7 @@ import { notifyMany } from '../services/notificationService.js';
 import { getEffectivePermissions } from '../utils/permissions.js';
 import { isOnsiteWorkEligible } from '../services/onsiteWorkService.js';
 import { matchesVirtualTestCredentials, buildVirtualUser } from '../utils/virtualTestUser.js';
+import { principalCacheGeneration, setCachedPrincipal } from '../services/principalCache.js';
 import { USER_STATUS, ROLES, BACK_OFFICE_ROLES, NOTIFICATION_TYPE } from '../utils/constants.js';
 
 const STATUS_MESSAGES = {
@@ -153,6 +154,7 @@ export const login = asyncHandler(async (req, res) => {
     return sendSuccess(res, { message: 'Logged in successfully. (Virtual test account.)', data });
   }
 
+  const cacheGeneration = principalCacheGeneration(); // before any read (see the cache seed below)
   const user = await User.findOne({ email: normalizedEmail }).select('+passwordHash');
   if (!user) {
     throw ApiError.unauthorized('Invalid email or password.');
@@ -175,9 +177,18 @@ export const login = asyncHandler(async (req, res) => {
   user.lastLogin = now;
   const wantsSession = isSessionClient(req) || !env.auth.legacyLoginTokens;
   const [, created] = await Promise.all([
-    User.updateOne({ _id: user._id }, { $set: { lastLogin: now } }),
+    // lastLogin is informational (never used for access decisions): written through the
+    // driver so it does not clear the signed-in-user cache that is seeded just below.
+    User.collection.updateOne({ _id: user._id }, { $set: { lastLogin: now } }),
     wantsSession ? createSession(user._id, { authenticatedAt: now, userAgent: req.get('User-Agent') }) : null,
   ]);
+  // Seed the short-lived signed-in-user cache with the account just verified, so the
+  // app's first requests after sign-in skip a database round trip each. Dropped if any
+  // User/Employee write happened since the reads above (generation check); never
+  // contains the password hash.
+  const cachedUser = user.toObject({ depopulate: true });
+  delete cachedUser.passwordHash;
+  setCachedPrincipal(user._id, cacheGeneration, cachedUser, employee ? employee.toObject() : null);
 
   if (!wantsSession) {
     // App version from before persistent sessions: unchanged response.

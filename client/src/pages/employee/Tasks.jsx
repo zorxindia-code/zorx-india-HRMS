@@ -5,6 +5,7 @@ import { EmptyState } from '../../components/EmptyState.jsx';
 import { StatusBadge, PriorityBadge } from '../../components/StatusBadge.jsx';
 import { Select } from '../../components/Input.jsx';
 import * as taskService from '../../services/taskService.js';
+import { peekRead } from '../../services/readCache.js';
 import { formatDate, titleCase } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
@@ -19,12 +20,12 @@ const STATUS_FLOW = {
 
 export function Tasks() {
   const toast = useToast();
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  // Opened again: the last list shows at once while fresh data loads (readCache snapshot).
+  const [tasks, setTasks] = useState(() => peekRead('tasks/me', {}) ?? []);
+  const [loading, setLoading] = useState(() => peekRead('tasks/me', {}) === undefined);
   const [updatingId, setUpdatingId] = useState(null);
 
   const load = () => {
-    setLoading(true);
     taskService
       .getMyTasks()
       .then(setTasks)

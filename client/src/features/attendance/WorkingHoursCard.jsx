@@ -8,14 +8,16 @@ export function WorkingHoursCard({ data }) {
   const { loading, uiState, workedMinutes, requiredMinutes, remainingMinutes, overtimeMinutes, progressPercent, breakRemainingMinutes, maxBreakMinutes } = data;
 
   if (loading) {
-    return <Card className="h-full min-h-[320px] animate-pulse" />;
+    // Loaded height: 384 px when stacked under the punch station, the row height beside it.
+    // Own key, so the loaded card mounts as a new element (see AttendanceWidget).
+    return <Card key="skeleton" className="h-full min-h-[384px] animate-pulse" />;
   }
 
   const notStarted = uiState === ATTENDANCE_UI_STATE.NOT_CHECKED_IN;
   const completed = uiState === ATTENDANCE_UI_STATE.COMPLETED;
 
   return (
-    <Card className="h-full flex flex-col">
+    <Card key="loaded" className="h-full flex flex-col">
       <div className="mb-5">
         <p className="text-sm font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
           <Clock size={15} /> Working Hours

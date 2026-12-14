@@ -38,6 +38,7 @@ import { Diya, DiwaliHeaderDecor } from '../diwali/DiwaliArt.jsx';
 import { DiwaliBanner } from '../diwali/DiwaliBanner.jsx';
 import { AttendanceSparkle } from '../diwali/AttendanceSparkle.jsx';
 import { afterAttendance } from '../attendance/attendanceBoot.js';
+import { startVisiblePolling } from '../../utils/visiblePolling.js';
 
 const OPEN_TASK_STATUSES = ['TODO', 'IN_PROGRESS', 'IN_REVIEW'];
 
@@ -51,16 +52,16 @@ export function useUnreadCount() {
         .listNotifications({ limit: 1 })
         .then((res) => alive && setCount(res?.meta?.unreadCount || 0))
         .catch(() => {});
-    let id = null;
-    // After today's attendance has loaded (attendance-first), then every minute.
+    let stop = null;
+    // After today's attendance has loaded (attendance-first), then every minute while visible.
     afterAttendance().then(() => {
       if (!alive) return;
       load();
-      id = setInterval(load, 60000);
+      stop = startVisiblePolling(load, 60000);
     });
     return () => {
       alive = false;
-      clearInterval(id);
+      stop?.();
     };
   }, []);
   return count;

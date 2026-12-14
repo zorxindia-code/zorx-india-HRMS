@@ -83,6 +83,9 @@ export const env = {
 
   mongoUri: required('MONGODB_URI'),
   mongoDb: process.env.MONGODB_DB || 'zorx_ms',
+  // Connections opened at start-up (Render US -> Atlas Mumbai: each new one costs TCP + TLS +
+  // auth round trips, ~1 s). 0 disables. Well inside Atlas M0's 500-connection limit.
+  mongoMinPoolSize: Math.max(0, Number(process.env.MONGODB_MIN_POOL_SIZE ?? 10) || 0),
 
   jwtSecret: required('JWT_SECRET'),
   // Lifetime of the legacy bearer token issued to app versions from before

@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { startTestDb, stopTestDb, clearTestDb } from './testDb.js';
@@ -10,7 +11,7 @@ import { AuthSession } from '../src/models/AuthSession.js';
 import { Attendance } from '../src/models/Attendance.js';
 import { ROLES } from '../src/utils/constants.js';
 import { ROTATION_GRACE_MS, refreshCookieOptions, rotateSession } from '../src/services/authSessionService.js';
-import { invalidatePrincipalCache } from '../src/services/principalCache.js';
+import { invalidatePrincipalCache, getCachedPrincipal } from '../src/services/principalCache.js';
 
 // Persistent sign-in: 15-minute access token in memory + rotating refresh token in
 // an httpOnly cookie, tracked server-side, at most 30 days from sign-in.
@@ -366,6 +367,37 @@ describe('short account cache never outlives an in-app change', () => {
     const staff = await signIn('staff@zorx.test');
     const hr = await signIn('hr@zorx.test');
     expect((await request(app).get('/api/auth/me').set(bearer(staff.accessToken))).status).toBe(200); // now cached
+    await request(app).patch(`/api/employees/${employee._id}/status`).set(bearer(hr.accessToken)).send({ status: 'INACTIVE' });
+    expect((await request(app).get('/api/auth/me').set(bearer(staff.accessToken))).status).toBe(403);
+  });
+
+  test('sign-in seeds the cache: the first request after it reads no account from the database', async () => {
+    await account('staff@zorx.test');
+    const staff = await signIn('staff@zorx.test');
+    const findById = jest.spyOn(User, 'findById');
+    try {
+      expect((await request(app).get('/api/auth/me').set(bearer(staff.accessToken))).status).toBe(200);
+      expect(findById).not.toHaveBeenCalled();
+    } finally {
+      findById.mockRestore();
+    }
+  });
+
+  test('the seeded entry never holds the password hash, and lastLogin is still recorded', async () => {
+    const { user } = await account('staff@zorx.test');
+    await signIn('staff@zorx.test');
+    const cached = getCachedPrincipal(user._id);
+    expect(cached).not.toBeNull();
+    expect(cached.user.passwordHash).toBeUndefined();
+    expect(String(cached.user.employeeId)).toBe(String(cached.employee._id));
+    expect((await User.findById(user._id).lean()).lastLogin).toBeInstanceOf(Date);
+  });
+
+  test('deactivation right after sign-in (account seeded in the cache) applies to the very next request', async () => {
+    const { employee } = await account('staff@zorx.test');
+    await account('hr@zorx.test', ROLES.ADMIN);
+    const hr = await signIn('hr@zorx.test');
+    const staff = await signIn('staff@zorx.test'); // seeds the cache
     await request(app).patch(`/api/employees/${employee._id}/status`).set(bearer(hr.accessToken)).send({ status: 'INACTIVE' });
     expect((await request(app).get('/api/auth/me').set(bearer(staff.accessToken))).status).toBe(403);
   });

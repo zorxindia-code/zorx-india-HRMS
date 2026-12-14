@@ -11,6 +11,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.jsx';
 import { CardSkeleton } from '../../components/Skeleton.jsx';
 import { CreateEmployeeModal } from '../../features/employees/CreateEmployeeModal.jsx';
 import * as employeeService from '../../services/employeeService.js';
+import { peekRead } from '../../services/readCache.js';
 import * as departmentService from '../../services/departmentService.js';
 import { formatDate, initials, isNotProvided, getProfileImageUrl } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
@@ -38,12 +39,15 @@ function EmployeePhotoTile({ src, firstName, lastName }) {
   );
 }
 
+const INITIAL_QUERY = { page: 1, limit: 8 }; // what load() sends with no filters (undefined keys are not part of the key)
+
 export function Employees() {
   const toast = useToast();
-  const [employees, setEmployees] = useState([]);
+  // Opened again: the last first page shows at once while fresh data loads (readCache snapshot).
+  const [employees, setEmployees] = useState(() => peekRead('employees', INITIAL_QUERY)?.data ?? []);
   const [departments, setDepartments] = useState([]);
-  const [meta, setMeta] = useState({ page: 1, pages: 1, total: 0 });
-  const [loading, setLoading] = useState(true);
+  const [meta, setMeta] = useState(() => peekRead('employees', INITIAL_QUERY)?.meta ?? { page: 1, pages: 1, total: 0 });
+  const [loading, setLoading] = useState(() => peekRead('employees', INITIAL_QUERY) === undefined);
   const [search, setSearch] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [status, setStatus] = useState('');
@@ -66,16 +70,24 @@ export function Employees() {
   }, [search]);
 
   const load = () => {
-    setLoading(true);
+    const query = {
+      search: debouncedSearch || undefined,
+      departmentId: departmentId || undefined,
+      status: status || undefined,
+      authStatus: authStatus || undefined,
+      page,
+      limit: 8,
+    };
+    // A query seen before shows its last answer at once; a new one shows the loading state.
+    const snapshot = peekRead('employees', query);
+    if (snapshot) {
+      setEmployees(snapshot.data);
+      setMeta(snapshot.meta);
+    } else {
+      setLoading(true);
+    }
     employeeService
-      .listEmployees({
-        search: debouncedSearch || undefined,
-        departmentId: departmentId || undefined,
-        status: status || undefined,
-        authStatus: authStatus || undefined,
-        page,
-        limit: 8,
-      })
+      .listEmployees(query)
       .then((res) => {
         setEmployees(res.data);
         setMeta(res.meta);

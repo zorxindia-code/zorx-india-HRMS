@@ -7,6 +7,10 @@ export async function connectDB() {
 
   await mongoose.connect(env.mongoUri, {
     dbName: env.mongoDb,
+    // Pre-open a few connections so the first parallel burst after a cold start (e.g. the
+    // admin dashboard's Promise.all) does not wait for new connections: 1050 -> 420 ms in
+    // the lab (scripts/perf/poolWarmup.js). Idle connections only; no requests are sent.
+    minPoolSize: env.mongoMinPoolSize,
   });
 
   console.log(`[db] connected to MongoDB database "${env.mongoDb}"`);

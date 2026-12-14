@@ -9,6 +9,7 @@ import { SecurityTab } from '../../features/profile/SecurityTab.jsx';
 import { Tabs } from '../../components/Tabs.jsx';
 import { Loader } from '../../components/Loader.jsx';
 import * as employeeService from '../../services/employeeService.js';
+import { peekRead } from '../../services/readCache.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
 import { useAuth } from '../../hooks/useAuth.js';
@@ -25,8 +26,9 @@ const TABS = [
 export function Profile() {
   const toast = useToast();
   const { user } = useAuth();
-  const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Opened again: the last profile shows at once while fresh data loads (readCache snapshot).
+  const [profile, setProfile] = useState(() => peekRead('employees/me/profile', null) ?? null);
+  const [loading, setLoading] = useState(() => peekRead('employees/me/profile', null) === undefined);
   const [activeTab, setActiveTab] = useState('personal');
 
   const isManagement = user?.role && MANAGEMENT_ROLES.includes(user.role);

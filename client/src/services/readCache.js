@@ -20,6 +20,19 @@ const STORAGE_KEY = 'zorx_read_cache_v1';
 let owner = null;
 let entries = new Map(); // key -> { at, data }
 const inFlight = new Map(); // key -> Promise
+// Stale-while-revalidate snapshots: the last server answer per (owner, name, params),
+// shown instantly when a page is opened again while the page fetches fresh data anyway.
+// MEMORY ONLY (never sessionStorage), cleared with the owner, bounded.
+let snapshots = new Map(); // key -> data
+const MAX_SNAPSHOTS = 60;
+// A read may only store its answer if, since it STARTED, the user is unchanged, nothing was
+// cleared (epoch: logout / account switch / clearReadCache) and its name was not
+// invalidated by a write (generation). Stops an in-flight response from before a sign-out,
+// an account switch or a create/update/delete from putting old data back.
+let epoch = 0;
+const generations = new Map(); // name -> number
+const ticketFor = (name) => ({ owner, epoch, gen: generations.get(name) || 0 });
+const ticketValid = (name, t) => Boolean(owner) && t.owner === owner && t.epoch === epoch && t.gen === (generations.get(name) || 0);
 
 function storage() {
   try {
@@ -55,7 +68,9 @@ function restore(nextOwner) {
 export function setCacheOwner(nextOwner) {
   if (nextOwner === owner) return;
   entries = new Map();
+  snapshots = new Map();
   inFlight.clear();
+  epoch += 1;
   owner = nextOwner || null;
   if (owner) restore(owner);
   persist();
@@ -63,7 +78,9 @@ export function setCacheOwner(nextOwner) {
 
 export function clearReadCache() {
   entries = new Map();
+  snapshots = new Map();
   inFlight.clear();
+  epoch += 1;
   persist();
 }
 
@@ -80,11 +97,11 @@ export function cachedRead(name, params, fetcher, { ttlMs = READ_CACHE_TTL_MS, n
   const hit = entries.get(key);
   if (hit && now() - hit.at < ttlMs) return Promise.resolve(hit.data);
   if (inFlight.has(key)) return inFlight.get(key);
-  const forOwner = owner;
+  const ticket = ticketFor(name);
   const p = Promise.resolve()
     .then(fetcher)
     .then((data) => {
-      if (owner === forOwner) {
+      if (ticketValid(name, ticket)) {
         entries.set(key, { at: now(), data });
         persist();
       }
@@ -95,9 +112,36 @@ export function cachedRead(name, params, fetcher, { ttlMs = READ_CACHE_TTL_MS, n
   return p;
 }
 
+/**
+ * Stale-while-revalidate (pages that always fetch fresh data on open):
+ *  - readAndRemember: a service fetches through it, and the server's answer is kept for
+ *    this signed-in user — only if still valid when it arrives (see ticketValid);
+ *  - peekRead: a page shows that answer instantly while its own fresh request runs.
+ * Never used for today's attendance, check-in/out, payroll, documents, or anything that
+ * decides what a user may do — those pages wait for the server every time.
+ */
+export async function readAndRemember(name, params, fetcher) {
+  const ticket = ticketFor(name);
+  const data = await fetcher();
+  if (ticketValid(name, ticket)) {
+    const key = keyOf(name, params);
+    snapshots.delete(key);
+    snapshots.set(key, data);
+    if (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value);
+  }
+  return data;
+}
+
+export function peekRead(name, params) {
+  if (!owner) return undefined;
+  return snapshots.get(keyOf(name, params));
+}
+
 /** Drops every cached query of `name` (after a create / update / delete). */
 export function invalidateRead(name) {
+  generations.set(name, (generations.get(name) || 0) + 1);
   const prefix = `${owner}|${name}|`;
+  for (const k of [...snapshots.keys()]) if (k.startsWith(prefix)) snapshots.delete(k);
   for (const k of [...entries.keys()]) if (k.startsWith(prefix)) entries.delete(k);
   for (const k of [...inFlight.keys()]) if (k.startsWith(prefix)) inFlight.delete(k);
   persist();

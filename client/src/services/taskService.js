@@ -1,8 +1,10 @@
 import { apiClient } from './apiClient.js';
+import { readAndRemember, invalidateRead } from './readCache.js';
 
+// Remembered for instant re-display (stale-while-revalidate, memory only — readCache.js).
 export async function getMyTasks(params = {}) {
-  const { data } = await apiClient.get('/tasks/me', { params });
-  return data.data;
+  const data = await readAndRemember('tasks/me', params, async () => (await apiClient.get('/tasks/me', { params })).data.data);
+  return data;
 }
 
 export async function listTasks(params = {}) {
@@ -27,5 +29,6 @@ export async function updateTask(id, payload) {
 
 export async function updateTaskStatus(id, status) {
   const { data } = await apiClient.patch(`/tasks/${id}/status`, { status });
+  invalidateRead('tasks/me');
   return data.data;
 }

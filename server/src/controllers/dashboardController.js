@@ -53,6 +53,8 @@ export const getAdminDashboard = asyncHandler(async (req, res) => {
     priorityCountsRaw,
     upcomingDeadlinesRaw,
     overdueItemsRaw,
+    onLeaveToday,
+    holidayToday,
   ] = await Promise.all([
     Employee.countDocuments({ status: 'ACTIVE' }),
     Attendance.find({ date: today }),
@@ -170,6 +172,14 @@ export const getAdminDashboard = asyncHandler(async (req, res) => {
       .populate('assignedEmployee', 'firstName lastName')
       .populate('clientId', 'name')
       .lean(),
+    // Employees on approved leave today, and whether today is a company holiday —
+    // independent of everything above, so read in the same parallel round trip.
+    Leave.countDocuments({
+      status: LEAVE_STATUS.APPROVED,
+      startDate: { $lte: today },
+      endDate: { $gte: today },
+    }),
+    Holiday.findOne({ date: today }).select('name').lean(),
   ]);
 
   // PRESENT / LATE / HALF_DAY are mutually exclusive canonical statuses on a
@@ -181,17 +191,11 @@ export const getAdminDashboard = asyncHandler(async (req, res) => {
   const late = todayAttendance.filter((a) => a.status === ATTENDANCE_STATUS.LATE).length;
   const halfDay = todayAttendance.filter((a) => a.status === ATTENDANCE_STATUS.HALF_DAY).length;
   const currentlyWorking = todayAttendance.filter((a) => a.checkIn && !a.checkOut).length;
-  const onLeaveToday = await Leave.countDocuments({
-    status: LEAVE_STATUS.APPROVED,
-    startDate: { $lte: today },
-    endDate: { $gte: today },
-  });
   // Expected-to-work population is today's active employee count (the same
   // definition already used for `totalEmployees`) minus anyone with a valid
   // attendance record today and minus anyone on approved leave today — an
   // employee on approved leave is never also counted as absent.
   // On a company holiday nobody is expected to work, so nobody is absent.
-  const holidayToday = await Holiday.findOne({ date: today }).select('name').lean();
   const absent = holidayToday ? 0 : Math.max(0, totalEmployees - attendedCount - onLeaveToday);
 
   const taskStatusMap = Object.fromEntries(taskStats.map((t) => [t._id, t.count]));

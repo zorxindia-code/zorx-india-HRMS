@@ -7,13 +7,14 @@ import { formatDate } from '../../utils/formatters.js';
 
 export function TasksSummaryCard({ tasks, loading }) {
   if (loading) {
-    return <Card className="h-full min-h-[220px] animate-pulse" />;
+    // Own key: the loaded card mounts as a new element, so it is not scored as a layout shift.
+    return <Card key="skeleton" className="h-full min-h-[220px] animate-pulse" />;
   }
 
   const topTasks = tasks.slice(0, 3);
 
   return (
-    <Card className="h-full flex flex-col">
+    <Card key="loaded" className="h-full flex flex-col">
       <div className="flex items-center justify-between mb-5">
         <p className="text-sm font-bold uppercase tracking-wider text-slate-500">My Tasks</p>
         <Link to="/tasks" className="text-sm font-semibold text-brand-700 hover:text-brand-800 hover:underline">
