@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import fs from 'fs';
 import request from 'supertest';
 import { startTestDb, stopTestDb, clearTestDb } from './testDb.js';
@@ -84,8 +85,11 @@ describe('profile pictures on Cloudinary', () => {
     expect(res.status).toBe(200);
     const [call] = calls;
     expect(call.url).toBe('https://api.cloudinary.com/v1_1/testcloud/image/upload');
-    expect(call.form).toMatchObject({ folder: 'zorx_hrms/profile-pictures', api_key: '111', overwrite: 'false', file: `<file ${TINY_PNG.length}b image/png>` });
-    expect(call.form.signature).toBe(signParams({ folder: call.form.folder, public_id: call.form.public_id, overwrite: 'false', timestamp: call.form.timestamp }, FAKE.apiSecret));
+    // Optimized on Cloudinary's side: at most 512×512 (never upscaled), q_auto, stored as WebP.
+    expect(call.form).toMatchObject({ folder: 'zorx_hrms/profile-pictures', api_key: '111', overwrite: 'false', transformation: 'c_limit,w_512,h_512/q_auto:good', format: 'webp', file: `<file ${TINY_PNG.length}b image/png>` });
+    expect(call.form.signature).toBe(
+      signParams({ folder: call.form.folder, public_id: call.form.public_id, overwrite: 'false', transformation: call.form.transformation, format: 'webp', timestamp: call.form.timestamp }, FAKE.apiSecret)
+    );
     expect(JSON.stringify(call.form)).not.toContain(FAKE.apiSecret);
     const saved = await Employee.findById(emp.employee._id);
     expect(saved.profileImage).toMatch(/^https:\/\/res\.cloudinary\.com\/testcloud\/image\/upload\/v\d+\/zorx_hrms\/profile-pictures\/[0-9a-f-]+\.png$/);
@@ -154,12 +158,114 @@ describe('profile pictures on Cloudinary', () => {
       expect(res.status).toBe(503);
       expect(res.body.message).toMatch(/not configured/);
       expect((await Employee.findById(emp.employee._id)).profileImage || '').not.toMatch(/uploads\/profile-pictures/);
-      expect(fs.readdirSync(PROFILE_PICTURES_DIR).filter((f) => !localBefore.has(f))).toEqual([]); // temp file removed
+      expect(fs.readdirSync(PROFILE_PICTURES_DIR).filter((f) => !localBefore.has(f))).toEqual([]); // nothing written to disk
       expect(calls).toHaveLength(0);
       expect(errors.join('\n')).toMatch(problem);
     } finally {
       console.error = realError;
     }
+  });
+});
+
+describe('profile pictures: replacement safety', () => {
+  const CLOUD = (name) => `https://res.cloudinary.com/testcloud/image/upload/v1/zorx_hrms/profile-pictures/${name}.webp`;
+
+  test("replacing one employee's picture deletes only their old image; others untouched", async () => {
+    const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    const other = await setup(ROLES.EMPLOYEE, 'ravi@zorx.test');
+    await Employee.findByIdAndUpdate(other.employee._id, { profileImage: CLOUD('ravi') });
+    expect((await upload(admin.token, emp.employee._id)).status).toBe(200);
+    const first = (await Employee.findById(emp.employee._id)).profileImage;
+    expect((await upload(admin.token, emp.employee._id)).status).toBe(200);
+    const destroyed = calls.filter((c) => c.url.endsWith('/image/destroy')).map((c) => c.form.public_id);
+    expect(destroyed).toEqual([ownedPublicIdFromUrl(first)]);
+    expect((await Employee.findById(other.employee._id)).profileImage).toBe(CLOUD('ravi'));
+  });
+
+  test("a picture URL shared with another employee is never deleted on replacement", async () => {
+    const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    const other = await setup(ROLES.EMPLOYEE, 'ravi@zorx.test');
+    // e.g. a record from before profileImage was locked to the upload endpoint
+    await Employee.updateMany({ _id: { $in: [emp.employee._id, other.employee._id] } }, { profileImage: CLOUD('ravi') });
+    expect((await upload(admin.token, emp.employee._id)).status).toBe(200);
+    expect(calls.filter((c) => c.url.endsWith('/image/destroy'))).toHaveLength(0);
+    expect((await Employee.findById(other.employee._id)).profileImage).toBe(CLOUD('ravi'));
+  });
+
+  test('employees and HR can no longer set a free-form picture URL through profile updates', async () => {
+    const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    await Employee.findByIdAndUpdate(emp.employee._id, { profileImage: '/profile/asha.jpeg' });
+    const own = await request(app).patch('/api/employees/me/profile').set('Authorization', `Bearer ${emp.token}`).send({ phone: '9876543210', profileImage: CLOUD('ravi') });
+    expect(own.status).toBe(200);
+    const hr = await request(app).patch(`/api/employees/${emp.employee._id}`).set('Authorization', `Bearer ${admin.token}`).send({ designation: 'QA', profileImage: 'https://evil.example/t.gif' });
+    expect([200, 400]).toContain(hr.status);
+    const saved = await Employee.findById(emp.employee._id);
+    expect(saved.profileImage).toBe('/profile/asha.jpeg');
+    expect(saved.phone).toBe('9876543210');
+  });
+
+  test('an employee can never change another employee\'s picture', async () => {
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    const other = await setup(ROLES.EMPLOYEE, 'ravi@zorx.test');
+    expect((await upload(emp.token, other.employee._id)).status).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  test('Cloudinary down: clear 502, the old picture stays, nothing written to disk', async () => {
+    const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    await Employee.findByIdAndUpdate(emp.employee._id, { profileImage: '/profile/asha.jpeg' });
+    failUpload = true;
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await upload(admin.token, emp.employee._id);
+      expect(res.status).toBe(502);
+      expect(res.body.message).toMatch(/could not store the image/i);
+    } finally {
+      quiet.mockRestore();
+    }
+    expect((await Employee.findById(emp.employee._id)).profileImage).toBe('/profile/asha.jpeg');
+    expect(fs.readdirSync(PROFILE_PICTURES_DIR).filter((f) => !localBefore.has(f))).toEqual([]);
+  });
+
+  test("two uploads at once: one wins, the loser's new image is deleted (no orphan)", async () => {
+    const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    const results = await Promise.all([upload(admin.token, emp.employee._id), upload(admin.token, emp.employee._id), upload(admin.token, emp.employee._id)]);
+    expect(results.filter((r) => r.status === 200).length).toBeGreaterThanOrEqual(1);
+    expect(results.every((r) => r.status === 200 || r.status === 409)).toBe(true);
+    const uploadedIds = calls.filter((c) => c.url.endsWith('/image/upload')).map((c) => `${c.form.folder}/${c.form.public_id}`);
+    const destroyedIds = calls.filter((c) => c.url.endsWith('/image/destroy')).map((c) => c.form.public_id);
+    const current = ownedPublicIdFromUrl((await Employee.findById(emp.employee._id)).profileImage);
+    expect(uploadedIds.filter((id) => id !== current && !destroyedIds.includes(id))).toEqual([]);
+    expect(destroyedIds).not.toContain(current);
+  });
+
+  test('if saving the record fails after the Cloudinary upload, the new image is deleted again', async () => {
+    const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    const spy = jest.spyOn(Employee, 'findOneAndUpdate').mockRejectedValueOnce(new Error('write failed'));
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await upload(admin.token, emp.employee._id)).status).toBe(500);
+    } finally {
+      spy.mockRestore();
+      quiet.mockRestore();
+    }
+    const uploaded = calls.find((c) => c.url.endsWith('/image/upload'));
+    const destroyed = calls.find((c) => c.url.endsWith('/image/destroy'));
+    expect(destroyed.form.public_id).toBe(`${uploaded.form.folder}/${uploaded.form.public_id}`);
+  });
+
+  test('a file that is not really an image is refused before reaching Cloudinary', async () => {
+    const admin = await setup(ROLES.ADMIN, 'hr@zorx.test');
+    const emp = await setup(ROLES.EMPLOYEE, 'asha@zorx.test');
+    const res = await request(app).post(`/api/employees/${emp.employee._id}/profile-picture`).set('Authorization', `Bearer ${admin.token}`).attach('file', Buffer.from('<svg onload=alert(1)>'), { filename: 'x.png', contentType: 'image/png' });
+    expect(res.status).toBe(400);
+    expect(calls).toHaveLength(0);
   });
 });
 

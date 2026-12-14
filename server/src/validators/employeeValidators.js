@@ -63,7 +63,8 @@ export const updateEmployeeSchema = z.object({
       relation: z.string().optional(),
     })
     .optional(),
-  profileImage: z.string().optional(),
+  // profileImage is set ONLY by the picture-upload endpoint (never a free-form URL: one could
+  // point at another employee's image, which a later replacement would then delete).
   // HR/Admin only (this schema is only used on the back-office route); null removes it.
   attendanceLocation: z
     .object({
@@ -88,7 +89,8 @@ export const updateOwnProfileSchema = z.object({
       relation: z.string().optional(),
     })
     .optional(),
-  profileImage: z.string().optional(),
+  // profileImage is set ONLY by the picture-upload endpoint (never a free-form URL: one could
+  // point at another employee's image, which a later replacement would then delete).
 });
 
 export const updateStatusSchema = z.object({
