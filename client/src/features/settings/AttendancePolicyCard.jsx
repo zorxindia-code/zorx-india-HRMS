@@ -41,13 +41,13 @@ export function AttendancePolicyCard({ policy }) {
       <fieldset disabled={!canEdit} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Input label="On time until" type="time" value={form.onTimeUntil} onChange={set('onTimeUntil')} hint="Later = Late" />
         <Input label="Late until" type="time" value={form.lateUntil} onChange={set('lateUntil')} hint="Later = Half day" />
-        <Input label="Half-day arrival until" type="time" value={form.halfDayArrivalUntil} onChange={set('halfDayArrivalUntil')} hint="Later: original rule (pending decision)" />
+        <Input label="Half-day arrival until" type="time" value={form.halfDayArrivalUntil} onChange={set('halfDayArrivalUntil')} hint="Later = Half day (never absent)" />
         <Input label="Check-out before = half day" type="time" value={form.halfDayCheckoutBefore} onChange={set('halfDayCheckoutBefore')} />
-        <Select label="Check-out exactly at that time" value={form.boundaryAtHalfDayCheckout} onChange={set('boundaryAtHalfDayCheckout')} hint="Pending decision">
+        <Select label="Check-out exactly at that time" value={form.boundaryAtHalfDayCheckout} onChange={set('boundaryAtHalfDayCheckout')} hint="Approved: early check-out">
           <option value="EARLY_CHECKOUT">Early check-out (Late)</option>
           <option value="HALF_DAY">Half day</option>
         </Select>
-        <Select label="Late minutes counted from" value={form.lateCountFrom} onChange={set('lateCountFrom')} hint="Pending decision before any salary use">
+        <Select label="Late minutes counted from" value={form.lateCountFrom} onChange={set('lateCountFrom')} hint="Approved: from 09:35">
           <option value="GRACE_END">End of grace period (09:35)</option>
           <option value="START">Working start (09:30)</option>
         </Select>

@@ -18,11 +18,11 @@ export const DEFAULT_ATTENDANCE_POLICY = Object.freeze({
   effectiveFrom: null, // Date (IST day key, UTC midnight). Required to activate.
   onTimeUntil: '09:35', // check-in at or before: normal arrival
   lateUntil: '11:00', // 09:36–11:00: LATE
-  halfDayArrivalUntil: '13:30', // 11:01–13:30: HALF_DAY. Later: original rule (pending decision)
+  halfDayArrivalUntil: '13:30', // 11:01–13:30: HALF_DAY. Later (AFTER_CUTOFF): also HALF_DAY, never ABSENT (approved 14 Dec 2026)
   halfDayCheckoutBefore: '17:00', // check-out before this: HALF_DAY
-  // Check-out at exactly 17:00 (pending decision): 'HALF_DAY' or 'EARLY_CHECKOUT'.
+  // Check-out at exactly 17:00: 'EARLY_CHECKOUT' (approved 14 Dec 2026) or 'HALF_DAY'.
   boundaryAtHalfDayCheckout: 'EARLY_CHECKOUT',
-  // Late minutes measured from: 'GRACE_END' (after 09:35, today's behaviour) or 'START' (09:30).
+  // Late minutes measured from: 'GRACE_END' (09:35, approved 14 Dec 2026) or 'START' (09:30).
   lateCountFrom: 'GRACE_END',
 });
 
@@ -81,12 +81,11 @@ export function classifyCheckout(checkOutMin, p, scheduledCheckoutTime) {
 
 /**
  * Day status from the two classes. Half day beats late; a normal check-out never erases
- * a late or half-day arrival; an early check-out makes an on-time day LATE.
- * AFTER_CUTOFF arrivals keep the original rule (legacyStatus) until that case is decided.
+ * a late or half-day arrival; an early check-out makes an on-time day LATE. Arrivals after
+ * the half-day window (AFTER_CUTOFF) are HALF_DAY too — never ABSENT.
  */
-export function combineStatus({ arrival, checkout, legacyStatus }) {
-  if (arrival === ARRIVAL.AFTER_CUTOFF) return legacyStatus || ATTENDANCE_STATUS.HALF_DAY;
-  if (arrival === ARRIVAL.HALF_DAY || checkout === CHECKOUT.HALF_DAY) return ATTENDANCE_STATUS.HALF_DAY;
+export function combineStatus({ arrival, checkout }) {
+  if (arrival === ARRIVAL.HALF_DAY || arrival === ARRIVAL.AFTER_CUTOFF || checkout === CHECKOUT.HALF_DAY) return ATTENDANCE_STATUS.HALF_DAY;
   if (arrival === ARRIVAL.LATE || checkout === CHECKOUT.EARLY) return ATTENDANCE_STATUS.LATE;
   return ATTENDANCE_STATUS.PRESENT;
 }
@@ -94,8 +93,7 @@ export function combineStatus({ arrival, checkout, legacyStatus }) {
 /** Fields stored at check-in under policy p. */
 export function checkInFields(checkInAt, p, officeSettings, workingStartTime) {
   const { arrival, lateMinutes } = classifyArrival(minutesSinceMidnight(checkInAt, officeSettings.timezone), p, workingStartTime);
-  // AFTER_CUTOFF keeps the original check-in rule (LATE) until that case is decided.
-  const status = arrival === ARRIVAL.ON_TIME ? ATTENDANCE_STATUS.PRESENT : arrival === ARRIVAL.HALF_DAY ? ATTENDANCE_STATUS.HALF_DAY : ATTENDANCE_STATUS.LATE;
+  const status = arrival === ARRIVAL.ON_TIME ? ATTENDANCE_STATUS.PRESENT : arrival === ARRIVAL.LATE ? ATTENDANCE_STATUS.LATE : ATTENDANCE_STATUS.HALF_DAY;
   return { lateMinutes, status, arrivalClass: arrival, lateArrival: arrival !== ARRIVAL.ON_TIME, policyVersion: POLICY_VERSION };
 }
 
