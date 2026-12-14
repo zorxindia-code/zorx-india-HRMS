@@ -94,7 +94,7 @@ describe('payroll: permissions and isolation', () => {
 describe('payroll: drafts, totals and PDF', () => {
   test('prepare creates one draft per active employee with the attendance snapshot; again creates none', async () => {
     const r = await api(hr.token).prepare();
-    expect(r.body.data.created).toBe(4);
+    expect(r.body.data.created).toBe(3); // HR + 2 employees; the Super Admin is an administrative account, never drafted
     expect((await api(hr.token).prepare()).body.data.created).toBe(0);
     const e = await entryFor(asha);
     expect(e).toMatchObject({ status: 'DRAFT', revision: 1 });

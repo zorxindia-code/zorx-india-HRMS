@@ -1,4 +1,5 @@
 import { Employee } from '../models/Employee.js';
+import { eligibleEmployeeIds } from '../services/employeeEligibility.js';
 import mongoose from 'mongoose';
 import { Attendance } from '../models/Attendance.js';
 import { OfficeSettings } from '../models/OfficeSettings.js';
@@ -303,10 +304,15 @@ async function buildAttendanceFilter(q) {
     if (q.from) filter.date.$gte = new Date(q.from);
     if (q.to) filter.date.$lte = new Date(q.to);
   }
+  // Current operational list: eligible employees only (no administrative accounts, no inactive).
+  const eligible = (await eligibleEmployeeIds()).map(String);
+  if (filter.employeeId) filter.employeeId = eligible.includes(String(filter.employeeId)) ? filter.employeeId : { $in: [] };
+  else filter.employeeId = { $in: eligible.map((id) => new mongoose.Types.ObjectId(id)) };
   if (q.departmentId) {
     if (!mongoose.isValidObjectId(q.departmentId)) throw ApiError.badRequest('Invalid department filter.');
     const ids = await Employee.find({ departmentId: q.departmentId }).distinct('_id');
-    filter.employeeId = filter.employeeId ? (ids.some((i) => i.equals(filter.employeeId)) ? filter.employeeId : { $in: [] }) : { $in: ids };
+    const inDept = new Set(ids.map(String));
+    filter.employeeId = filter.employeeId.$in ? { $in: filter.employeeId.$in.filter((i) => inDept.has(String(i))) } : inDept.has(String(filter.employeeId)) ? filter.employeeId : { $in: [] };
   }
   return filter;
 }

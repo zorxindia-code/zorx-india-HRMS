@@ -95,6 +95,7 @@ export const updateOwnProfileSchema = z.object({
 
 export const updateStatusSchema = z.object({
   status: z.enum(['ACTIVE', 'INACTIVE']),
+  reason: z.enum(['RESIGNED', 'TERMINATED', 'OTHER']).optional(), // why an employee was deactivated
 });
 
 // Approved personal check-out times (attendance policy only; never overtime).

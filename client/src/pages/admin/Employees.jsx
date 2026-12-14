@@ -188,9 +188,9 @@ export function Employees() {
               setStatus(e.target.value);
             }}
           >
-            <option value="">All Statuses</option>
-            <option value="ACTIVE">Active</option>
-            <option value="INACTIVE">Inactive</option>
+            <option value="">All Employees</option>
+            <option value="ACTIVE">Active Employees</option>
+            <option value="INACTIVE">Inactive Employees</option>
           </Select>
           <Select
             className="w-full md:w-48"
@@ -236,7 +236,9 @@ export function Employees() {
                   <div className="relative w-full aspect-square bg-slate-100 flex flex-col items-center justify-center overflow-hidden border-b border-slate-100">
                     <EmployeePhotoTile src={emp.profileImage || emp.avatarUrl} firstName={emp.firstName} lastName={emp.lastName} />
                     <div className="absolute top-3.5 right-3.5 z-10">
-                      {emp.userId?.status && emp.userId.status !== 'ACTIVE' ? (
+                      {emp.status !== 'ACTIVE' && emp.inactiveReason === 'RESIGNED' ? (
+                        <Badge color="slate">RESIGNED</Badge>
+                      ) : emp.userId?.status && emp.userId.status !== 'ACTIVE' ? (
                         <Badge color={emp.userId.status === 'PENDING_APPROVAL' ? 'amber' : 'red'}>
                           {emp.userId.status.replace('_', ' ')}
                         </Badge>

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { ineligibilityReason } from '../services/employeeEligibility.js';
 import { Attendance } from '../models/Attendance.js';
 import { Leave } from '../models/Leave.js';
 import { Employee } from '../models/Employee.js';
@@ -448,6 +449,9 @@ export const attendanceCalendarReport = asyncHandler(async (req, res) => {
   const range = monthRange(month);
   if (!range) throw ApiError.badRequest('Please choose a valid month (YYYY-MM).');
   if (!employeeId || !mongoose.isValidObjectId(employeeId)) throw ApiError.badRequest('Please choose an employee.');
+  const notEligible = await ineligibilityReason(employeeId);
+  if (notEligible === 'Employee not found.') throw ApiError.notFound(notEligible);
+  if (notEligible) throw ApiError.badRequest(notEligible); // administrative or inactive account
   const employee = await Employee.findById(employeeId).select('firstName lastName employeeCode joiningDate status workingEndTime overtimeCutoffTime').lean();
   if (!employee) throw ApiError.notFound('Employee not found.');
 

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { assertEligibleEmployee } from '../services/employeeEligibility.js';
 import { ProfileDocument } from '../models/ProfileDocument.js';
 import { PayrollEntry } from '../models/PayrollEntry.js';
 import { Employee } from '../models/Employee.js';
@@ -88,6 +89,7 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
 
   const employee = await Employee.findById(employeeId).select('firstName lastName');
   if (!employee) throw ApiError.badRequest('The selected employee could not be found.');
+  await assertEligibleEmployee(employeeId); // no new payslips for administrative or inactive accounts
 
   // Written only after validation (GridFS; content checked against its type).
   const stored = await storeDocumentFile(req.file);

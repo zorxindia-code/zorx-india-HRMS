@@ -9,7 +9,7 @@ const rowSchema = new mongoose.Schema(
     slNo: String,
     name: String,
     employeeCode: String,
-    matchStatus: { type: String, enum: ['MATCHED', 'UNMATCHED', 'AMBIGUOUS', 'DUPLICATE', 'PUBLISHED'] },
+    matchStatus: { type: String, enum: ['MATCHED', 'UNMATCHED', 'AMBIGUOUS', 'DUPLICATE', 'PUBLISHED', 'EXCLUDED'] },
     employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', default: null },
     candidates: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Employee' }],
     values: { type: mongoose.Schema.Types.Mixed },

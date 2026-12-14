@@ -25,7 +25,7 @@ export function AdminTasks() {
   const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
-    employeeService.listEmployees({ limit: 200 }).then((res) => setEmployees(res.data)).catch(() => {});
+    employeeService.listEmployees({ eligible: true, limit: 200 }).then((res) => setEmployees(res.data)).catch(() => {});
   }, []);
 
   const load = () => {

@@ -2,6 +2,7 @@
 // Payslips page). Amounts are entered by Super Admin / HR; this service only adds them up.
 // Attendance figures come from the Attendance Report service (one source of truth).
 import mongoose from 'mongoose';
+import { eligibleEmployeeFilter, eligibleEmployeeIds, assertEligibleEmployee, ineligibilityReason } from './employeeEligibility.js';
 import { Attendance } from '../models/Attendance.js';
 import { Employee } from '../models/Employee.js';
 import { Holiday } from '../models/Holiday.js';
@@ -62,7 +63,8 @@ const EMPLOYEE_FIELDS = 'firstName lastName employeeCode designation joiningDate
 /** Creates drafts for the employees that have none for the month. Amount lines are copied from their latest earlier entry. */
 export async function prepareDrafts(period, employeeIds, actor) {
   if (!monthRange(period)) throw ApiError.badRequest('Please choose a valid month (YYYY-MM).');
-  const filter = employeeIds?.length ? { _id: { $in: employeeIds } } : { status: 'ACTIVE' };
+  const eligible = await eligibleEmployeeFilter();
+  const filter = employeeIds?.length ? { ...eligible, _id: { $in: employeeIds } } : eligible;
   const employees = await Employee.find(filter).select(EMPLOYEE_FIELDS).lean();
   const existing = new Set((await PayrollEntry.find({ period, employeeId: { $in: employees.map((e) => e._id) } }).select('employeeId').lean()).map((p) => String(p.employeeId)));
   const created = [];
@@ -224,6 +226,7 @@ export async function remapEntry(id, employeeId, actor) {
   const entry = await PayrollEntry.findById(id);
   if (!entry) throw ApiError.notFound('Payroll entry not found.');
   if (entry.status !== 'DRAFT' || entry.revision > 1) throw ApiError.conflict('Only a first draft can be moved to another employee.');
+  await assertEligibleEmployee(employeeId);
   const employee = await Employee.findById(employeeId).select('firstName lastName employeeCode').lean();
   if (!employee) throw ApiError.badRequest('Employee not found.');
   if (String(employee._id) === String(entry.employeeId)) return entry;
@@ -342,6 +345,7 @@ export async function publishEntries(ids, actor) {
         continue;
       }
       assertReady(claimed);
+      await assertEligibleEmployee(claimed.employeeId); // never publish to an administrative or inactive account
       const publishedAt = new Date();
       const p = await printable(claimed, { publishedAt, publisher: publisherName });
       const pdf = renderPayslipPdf({ ...p.data, publishedByName: publisherName, preparedByName: claimed.preparedByName || publisherName, reviewedByName: claimed.review?.reviewedByName || '' }, { companyName: p.office.officeName || 'ZORX INDIA' });
@@ -450,8 +454,14 @@ export async function importPayroll(buffer, fileName, period, actor) {
   } catch (err) {
     throw ApiError.badRequest(err.message);
   }
-  const employees = await Employee.find({}).select(IMPORT_EMPLOYEE_FIELDS).lean();
+  const [employees, eligibleIds] = await Promise.all([Employee.find({}).select(IMPORT_EMPLOYEE_FIELDS).lean(), eligibleEmployeeIds()]);
   matchEmployees(parsed.rows, employees);
+  // Never draft payroll for administrative accounts or inactive / resigned employees.
+  const eligibleSet = new Set(eligibleIds.map(String));
+  for (const row of parsed.rows.filter((r) => r.employeeId && !eligibleSet.has(String(r.employeeId)))) {
+    row.issues.push({ level: 'error', field: 'name', message: (await ineligibilityReason(row.employeeId)) || 'Not an active employee.' });
+    row.matchStatus = 'EXCLUDED';
+  }
   const ids = parsed.rows.filter((r) => r.employeeId).map((r) => r.employeeId);
   const [existingEntries, uploaded] = await Promise.all([
     PayrollEntry.find({ period, employeeId: { $in: ids } }),
@@ -506,6 +516,7 @@ export async function resolveImportRow(importId, rowNumber, employeeId, actor) {
   const row = imp.rows.find((r) => r.rowNumber === Number(rowNumber));
   if (!row) throw ApiError.notFound('Row not found.');
   if (row.entryId) throw ApiError.conflict('This row already has a draft. Edit the draft instead.');
+  await assertEligibleEmployee(employeeId);
   const employee = await Employee.findById(employeeId).select(IMPORT_EMPLOYEE_FIELDS).lean();
   if (!employee) throw ApiError.badRequest('Employee not found.');
   const taken = imp.rows.find((r) => r !== row && r.entryId && String(r.employeeId) === String(employee._id));

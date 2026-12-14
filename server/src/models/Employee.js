@@ -38,6 +38,9 @@ const employeeSchema = new mongoose.Schema(
     dailyTargetMinutes: { type: Number, default: null, min: 60, max: 720 },
     // Start of "overtime after N PM" for this employee (default 19:00 company time).
     overtimeCutoffTime: { type: String, default: null },
+    // Why / since when the employee is inactive (e.g. RESIGNED). Cleared on reactivation.
+    inactiveReason: { type: String, enum: ['RESIGNED', 'TERMINATED', 'OTHER', null], default: undefined },
+    inactiveSince: { type: Date, default: undefined },
     // Approved personal check-out times (e.g. 17:20), effective-dated. Used only to
     // classify early check-out under the attendance policy — never for overtime.
     checkoutOverrides: {
