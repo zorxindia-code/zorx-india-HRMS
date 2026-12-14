@@ -1,5 +1,7 @@
+import { useId } from 'react';
 export function Input({ label, error, hint, className = '', id, rightElement, ...props }) {
-  const inputId = id || props.name;
+  const autoId = useId();
+  const inputId = id || props.name || autoId; // label always linked to its field
   return (
     <div className="flex flex-col gap-2">
       {label && (
@@ -30,7 +32,8 @@ export function Input({ label, error, hint, className = '', id, rightElement, ..
 }
 
 export function Select({ label, error, hint, className = '', id, children, ...props }) {
-  const selectId = id || props.name;
+  const autoId = useId();
+  const selectId = id || props.name || autoId;
   return (
     <div className="flex flex-col gap-2">
       {label && (
@@ -54,7 +57,8 @@ export function Select({ label, error, hint, className = '', id, children, ...pr
 }
 
 export function Textarea({ label, error, hint, className = '', id, ...props }) {
-  const areaId = id || props.name;
+  const autoId = useId();
+  const areaId = id || props.name || autoId;
   return (
     <div className="flex flex-col gap-2">
       {label && (

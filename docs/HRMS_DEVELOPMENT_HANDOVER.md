@@ -1,81 +1,233 @@
 # ZORX HRMS: development handover
 
-Last updated **14 Dec 2026**. No credentials are recorded here: they live in the `server/.env` (production) and `~/.zorx-staging.env` (staging) files on the owner's machine.
+Last updated **14 Dec 2026**. No credentials are recorded here. They live only in `server/.env` (production) and `~/.zorx-staging.env` (staging) on the owner's machine.
 
 ## Architecture (keep unchanged)
-- **Frontend**: Vercel Pro, team **ZORX**, project `zorxindia.hrms`, at https://www.zorxindia.online.
-- **Backend**: Render, US region, at https://api.zorxindia.online/api.
-  - Express, starting from `server/src/server.js`.
-  - Free tier: the service sleeps and restarts on wake, and **has no persistent disk**.
-- **Database**: Atlas **M0** `Cluster0` (Mumbai), database `zorx_ms`. The 512 MB limit is shared by every database on the cluster.
-- **Other services**:
-  - Cloudinary for profile pictures
-  - Hostinger for DNS
-- About 19 employees. Added subscription cost: **$0**.
 
-## Live production (verified 14 Dec 2026)
-- **Code:** both the backend (`/api/version`) and the frontend (Vercel deployment of 23 Nov) run `main` **`a0c752d`**.
+| Part | Where | Notes |
+|---|---|---|
+| Frontend | Vercel Pro, team **ZORX**, project `zorxindia.hrms` | https://www.zorxindia.online |
+| Backend | Render US, Express (`server/src/server.js`) | https://api.zorxindia.online/api. Free tier: sleeps, restarts on wake, **no persistent disk**. |
+| Database | Atlas **M0** `Cluster0` (Mumbai), database `zorx_ms` | The 512 MB limit is shared by every database on the cluster. |
+| Files | GridFS for documents and payslips; Cloudinary for profile pictures | Hostinger is the DNS provider. |
+
+About 19 employees. Added subscription cost: **$0**.
+
+## Live production (verified read-only, 14 Dec 2026)
+
+- **Version:** both the backend (`/api/version`) and the frontend (Vercel deployment of 23 Nov) run `main` **`a0c752d`**.
 - **Files:**
-  - 0 documents or payslips.
-  - Of 19 employees: 8 profile pictures already lost (old Render-disk URLs, now 404, shown as initials), 5 bundled frontend pictures, 6 with none.
-- **Cluster0 usage:** 162.4 MB in total.
+  - 0 documents and 0 payslips (`profiledocuments`).
+  - There is no GridFS bucket yet.
+  - 8 profile pictures are already lost: their URLs point to the old Render disk and return 404, so the app shows initials.
+  - 5 profile pictures are bundled with the frontend.
+- **Cluster0 usage: 162.4 MB.**
   - `sample_mflix` (Atlas sample dataset): 153.8 MB
-  - `halima`: 3.7 MB
+  - `halima`, probably another app: 3.7 MB
   - `zorx_ms`: 2.8 MB
-  - an old `zorx_ms_staging` database: 2.1 MB
+  - `zorx_ms_staging`, old: 2.1 MB
+  - Nothing was deleted. Whether `sample_mflix` is unused can't be proven: the `top` command is not authorized on M0.
+- **Shijin P:** exactly one employee record, `_id 6aabba950573c80dc46eb6bc`. His `employeeCode` is empty, so he is identified by `_id`. His approved check-out override is **not** configured yet (see Pending).
+- **Backup:** a read-only `mongodump` of `zorx_ms` is at `~/Documents/zorx-backups/zorx_ms-20261214-1606` (gzip, 264 KB).
+  - It was restored into a throwaway `mongod`: 22 collections, 1970 documents, 0 failed.
+  - Two collections differ by +1 live document (audit log and notifications): normal activity after the dump.
+  - **Take a fresh backup before any deploy.**
 
-## Open pull requests (not merged, nothing deployed)
-`gh` is not installed on this machine. Open each PR from GitHub's compare page and paste the body from the file named below.
+## Branches (nothing merged to `main`, nothing deployed)
 
-| Order | Branch | Base | Head | Description file | Compare URL |
+| Merge order | Branch | Head | Base | PR body | Checklist |
 |---|---|---|---|---|---|
-| **1st** | `fix/gridfs-storage` | `main` | `67766e9` | `docs/STORAGE_PR_BODY.md` | https://github.com/zorxindia-code/zorx-india-HRMS/compare/main...fix/gridfs-storage?expand=1 |
-| **2nd** | `perf/render-optimization` | `main` | see `git log` | `docs/PERFORMANCE_PR_BODY.md` | https://github.com/zorxindia-code/zorx-india-HRMS/compare/main...perf/render-optimization?expand=1 |
+| 1 | `fix/gridfs-storage` | `67766e9` | `main` | `docs/STORAGE_PR_BODY.md` | `docs/STORAGE_DEPLOYMENT_CHECKLIST.md` |
+| 2 | `perf/render-optimization` | `6cdc4e0` | `main` | `docs/PERFORMANCE_PR_BODY.md` | `docs/PERFORMANCE_DEPLOYMENT_CHECKLIST.md` |
+| 3 | `feature/payroll-attendance-updates` | see `git log` | merge of 1 + 2 (`dad871c`) | section below | section below |
 
-- Merge both with **"Create a merge commit"**, never squash. Storage commit `a0b15c8` is the backend rollback floor and must stay reachable.
-- The two branches merge cleanly together; this was checked with the local-only branch `local/integration-check`, which was never pushed.
+- **Merge method:** always **"Create a merge commit"**, never squash. Storage commit `a0b15c8` (GridFS read support) is the backend rollback floor.
+- **Opening PRs:** `gh` is not installed. Open each from https://github.com/zorxindia-code/zorx-india-HRMS/compare/main...BRANCH?expand=1 and paste the body file.
+- **Preserve:** the Vercel backend migration is **paused**. Keep `infra/vercel-backend-migration` and `infra/vercel-migration-integration` for cherry-picks only, and never merge them.
+- **Local-only branch:** `local/integration-check` is stale and was never pushed; ignore it.
 
-### Storage branch commits
-- `a0b15c8`: GridFS **read** compatibility. This is the rollback floor.
-- `a7584ae`: GridFS **writes**, content validation, storage guard, profile-picture hardening.
-- `67766e9`: PR description and checklist.
+### Feature branch commits (on top of `dad871c`)
 
-### Performance branch commits
-- `77e676e`: fewer round trips: 2 h CORS preflight cache, account-cache seeding, parallel queries, page snapshots, polling pause.
-- `2668e88`: desktop CLS fix, logo `srcset`, `minPoolSize`, change-stream account-cache invalidation, client cache race fixes, Render E2E suite.
-- `8f8b88d`: change-stream heartbeat required for the 90 s cache TTL; PR body and checklist.
-- Later commit: docs only (merge order, rollback targets, this handover).
+| Commit | Content |
+|---|---|
+| `9a7e555` | Central attendance policy (inactive until approved), personal check-out overrides, calendar details and monthly totals |
+| `b39598c` | Admin attendance: server-side filters, pagination (10/20/50), totals for all matches, CSV export |
+| `9401edf` | Payroll: drafts, publish, revisions, single-page PDF payslip (no new dependency) |
+| `4a3d8f7` | UI: payroll, payslip filters, attendance-rule and check-out settings; Salary tab consolidated |
+| `a6d9fd4` | Labels always linked to their fields; payroll editor layout; E2E for payroll and attendance |
+| `dde93e6` | Excel payroll import, validation, matching, retry-safe publishing, new payslip layout |
+| (next) | Docs: this handover and the sample payslip |
 
-## Test status
+## Feature: attendance rules (inactive until a Super Admin enables them)
+
+Code: `server/src/services/attendancePolicyService.js`. Settings: **Office Settings → Attendance Rules**, editable by Super Admin only. The effective date must be today or later, and recorded days are never reclassified.
+
+**Check-in (IST, minute precision):**
+
+| Time | Result |
+|---|---|
+| Up to 09:35 | On time |
+| 09:36–11:00 | LATE |
+| 11:01–13:30 | HALF_DAY |
+| After 13:30 | **Pending decision:** the original rule applies (LATE, then half day if under 4 h worked) |
+
+**Check-out, against the employee's scheduled check-out:**
+
+| Time | Result |
+|---|---|
+| Before 17:00 | HALF_DAY |
+| Exactly 17:00 | **Pending decision.** Setting is "Early check-out" by default (proposal); it can be set to "Half day". |
+| 17:01 up to the scheduled time | EARLY_CHECKOUT, so the day is LATE, with the early minutes recorded |
+| At or after the scheduled time | Normal |
+
+**How the results combine:**
+- Half day takes priority over late.
+- A normal check-out never erases a late or half-day arrival.
+- Late-arrival and early-checkout flags are stored separately.
+
+**Late minutes:** counted from **09:35**, the end of the grace period, which matches today's behaviour. **Pending decision:** whether to count from 09:30 before any salary use; there is a setting for it.
+
+**Unchanged:** overtime rules, leave, holidays, weekly off, WFH and onsite work, and incomplete-day handling.
+
+**Personal check-out (Shijin P):** set it on **Employee page → Approved check-out time** (HR or Super Admin).
+- Value: time `17:20`, starting today or later, with an approval note.
+- It is effective-dated and audited.
+- It is used **only** for early-checkout classification, never for overtime.
+
+## Feature: attendance screens
+
+- **Attendance Report calendar** (the only source for attendance figures):
+  - Colours: present green, late amber, half day orange, absent red, leave blue family, holiday purple, weekly off grey. Incomplete days have a dashed border.
+  - Clicking a day shows check-in/out, worked time, late and early minutes, leave, overtime and the policy that applied.
+  - Monthly totals include worked time, late time, early check-out time, lost time (late + early, never offset by overtime) and overtime.
+- **Admin Attendance:**
+  - Filters: today, specific date, month, all time, employee search, status, mode, clear.
+  - Pagination is server-side: 10/20/50 per page, stable sort by date then id.
+  - Totals cover all matching records, and the CSV export (`/api/attendance/export`) uses the same filters.
+
+## Feature: payroll (Payroll & Payslips → Monthly payroll)
+
+- **Who:** Super Admin and HR (ADMIN) only. Every response is `private, no-store`.
+- **Workflow:** choose the month → "Prepare drafts" → Edit each draft → Preview → select → Publish (confirmation required) → Correct if needed.
+  - **Edit** covers earnings and deductions lines, payable days, payment status and date, and a note.
+  - **Preview** is a PDF that is not stored.
+  - **Correct** creates an audited revision; the employee keeps the old payslip until the correction is published.
+- **Values:** HR enters every amount; the app only adds them up, storing whole paise. No tax or formula is invented. "Payable days" is HR input.
+  - Attendance figures (working, present, late, half days, absent, leave, LOP days, overtime) come from the Attendance Report service and are **frozen at publish**.
+- **Storage:** the PDF goes to GridFS as the employee's single `PAYSLIP` record for the month (unique index unchanged).
+  - A revision replaces the file. Earlier files stay in GridFS for audit (`PayrollEntry.revisions[].fileId`).
+  - The employee gets an in-app notification (`PAYSLIP_PUBLISHED`).
+- **PDF:** about 13 KB, A4, one page, selectable Helvetica text, and the ZORX logo (`server/assets/zorx-logo-payslip.jpg`).
+  - Generated by `server/src/services/pdf/simplePdf.js`; no new dependency.
+  - Sample with synthetic data: `docs/samples/sample-payslip-synthetic.pdf` and `.png`.
+- **Employees:** they see only their own payslips, filter by year and month, and can preview or download.
+- **Salary Report:** the tab is removed. It contained only check-in/out and overtime, which are now in the Attendance Report and the attendance export. The `/api/reports/salary` endpoint is kept for compatibility.
+
+## Feature: Excel payroll → PDF payslips (Payroll & Payslips → Monthly payroll → Import payroll Excel)
+
+- **Format:** HR's existing sheet, unchanged: `SL NO., NAME, BASIC SALARY, W.D, LEAVE, NP, GROSS SALARY, OT(hour), OT ALLOWANCE, PUNCHING FINE, OTHER FINE, TOTAL DEDUCTION, NET SALARY, BANK NAME, BANK ACC, IFSC CODE, BRANCH`.
+  - An optional `EMPLOYEE CODE` column is supported.
+  - The template download uses this order.
+  - The header row is found below title rows; totals rows are skipped.
+  - Column names are matched ignoring case, spaces and punctuation.
+- **Reader:** `server/src/utils/xlsx.js`, in-repo, no dependency.
+  - Values are read as stored text, so `00123…` keeps its leading zeros.
+  - Formula results are used; formulas saved without a result are reported.
+  - Size-bounded.
+- **Matching:** each row resolves to ONE employee, by `EMPLOYEE CODE` if present, otherwise by full name (case, spaces and dots ignored).
+  - Several matches = AMBIGUOUS; none = UNMATCHED. Neither is ever guessed: HR picks the employee in the import table.
+  - Duplicate rows for one employee are flagged and get no draft.
+  - A month already published is refused for that row; use **Correct**, and the next import revises it.
+- **Validation:** flagged, **never corrected**. Errors block publishing.
+  - Rules for this format: TOTAL DEDUCTION = PUNCHING FINE + OTHER FINE, and NET = GROSS + OT ALLOWANCE − TOTAL DEDUCTION.
+  - Also checked: missing, text or negative amounts; more than 2 decimals (warning); a bank number lost to scientific notation; IFSC shape (warning).
+  - BASIC SALARY is reference only and never added. NP is kept exactly as written; its label stays "NP" until HR confirms its meaning.
+- **Bank account:** only `XXXX…1234` and the last 4 digits are stored. The full number is never persisted or printed.
+- **Publishing (retry-safe):**
+  - Sequence: claim → PDF → GridFS → the employee's one `PAYSLIP` record → PUBLISHED → notification.
+  - Any failure restores the employee's previous file (for example an uploaded PDF) and returns the entry to DRAFT with `lastPublishError`.
+  - Publishing again reports "already published".
+  - Published PDFs are stored once and never regenerated on download.
+- **PDF:** about 13 KB, one A4 page, brand colours, logo.
+  - Sections: employee, attendance (W.D, leave, NP, OT hours), earnings and deductions, net, bank (masked), approval, private and confidential.
+  - Approval shows the prepared-by HR user, the actual publisher, and the date/time in IST, marked "Approved electronically… (not a digital signature)". No signature image is configured.
+  - Samples (synthetic): `docs/samples/sample-excel-payslip-synthetic.pdf` and `.png`.
+- **Employees:** they see only their own payslips, with net salary, published date and publisher, preview and download. Responses are `no-store`.
+
+## Feature: mandatory payroll review (before any payslip is published)
+
+- **NP = Net Present.** It is labelled "Net Present (NP)" in the import, review table, editor and PDF.
+- **Review states:** Pending Review, Requires Correction, Reviewed (with notes or an approved adjustment), Ready to Publish, Published, Failed (last publish failed).
+  - Extraction never marks a record reviewed.
+- **The review rule, enforced on the server:** `POST /api/payroll/:id/review` needs the explicit confirmation ("I have verified the employee mapping, attendance details and salary information.") and the current `version`.
+  - Every save bumps `version` and resets the review.
+  - Publishing atomically claims only the exact reviewed version, so a concurrent edit can never publish an unreviewed version.
+  - A stale editor (old `version` in PATCH) is refused.
+- **Totals mismatch:** HR either corrects it, or approves it as an **adjustment with a reason**. The adjustment is audited (`PAYROLL_ADJUSTMENT_APPROVED`) and stored in the revision history. Missing or invalid values cannot be adjusted.
+- **Original values:** `excelOriginal` and `bankOriginal` keep exactly what was extracted. The editor shows "Imported: …" next to any corrected value.
+- **Wrong match:** `POST /api/payroll/:id/remap` moves a first draft to another employee. The review starts again and the move is audited.
+- **Edit modal:** mapping, every field, automatic totals (can be switched off for manual correction), and the adjustment reason. Buttons: Cancel, Save Draft, Save & Mark as Reviewed, Preview Payslip (saves first).
+- **Review table:** every column in the spec, scrolling horizontally. Summary: employees, imported, requires correction, pending, reviewed, published, total net.
+  - Publish is disabled when the selection includes an unreviewed or invalid record.
+  - The final confirmation shows the month, selected, reviewed, invalid/pending and total net, then asks "Have you verified…".
+- **PDF:**
+  - The draft preview carries a DRAFT watermark, "not issued" and "Approved on: Not approved (draft)".
+  - The final PDF has no watermark and shows Prepared by, Reviewed by, Published by, and the approval date and time.
+  - Samples: `docs/samples/sample-excel-payslip-synthetic.pdf` and `…-DRAFT-preview-synthetic.pdf`.
+
+## Tests (14 Dec 2026, feature branch)
+
 | | Result |
 |---|---|
-| Server, performance branch | 694/694 |
-| Server, storage branch | 709/709 |
-| Server, both combined | 726/726 (second full run) |
-| Client | 168/168, ESLint clean, build OK |
-| Browser E2E (combined, `e2e/`, two local backend instances) | 37/37 |
+| Server, full run | **797/797** (56 suites, latest run) |
+| Server, focused | `payrollImport` 15/15, `payroll` 9/9, `payslips`, `documentStorage` |
+| Client | **168/168**, ESLint clean, production build OK |
+| Browser E2E | **51/51**: `cache-session` 10, `flows` 27, `payroll-attendance` 7, `excel-payroll` 7, on two local Render-entry backends sharing one replica set |
 
-- **Intermittent failures:** occasionally a full server run has a few sign-in failures in one suite (`defaultWfh` and `persistentSession`, earlier `sickLeaveEligibility`). They pass alone and on re-run. The cause is not yet diagnosed and existed before this work.
-- **Staging checks (Atlas M0, isolated `HRMS-Staging` cluster):**
-  - change streams work, heartbeat about every 1.0 s
-  - GridFS reads back byte-for-byte
-  - `mongodump` → `mongorestore` of GridFS: 3/3 files identical
+New server suites:
+- `attendancePolicy`: boundary table for a normal employee and a 17:20 override, real punches, totals
+- `adminAttendanceList`
+- `payroll`: permissions, sums, one-page PDF, bulk publish, isolation, revisions, restart persistence, races
 
-## Key decisions
-- **No Vercel backend migration.** Paused, not cancelled. Keep the branches `infra/vercel-backend-migration` and `infra/vercel-migration-integration`, the Vercel projects `zorx-hrms-api` and `zorx-hrms-web-staging`, and the Atlas project `ZORX-HRMS-STAGING`. Use them only for cherry-picks, never merge them.
-- **Account cache:** 90 s only while the change stream is live with a heartbeat in the last 5 s; otherwise 15 s. Deactivation, role changes and sign-out everywhere apply on the next request on any instance.
-- **Client page snapshots:** memory only, per user, ticket-checked against logouts, account switches and writes. Never used for attendance, payroll or permissions.
-- **Documents and payslips:** stored in GridFS with a 5 MB limit. Uploads stop at 400 MB of cluster usage (`STORAGE_UPLOAD_LIMIT_MB`).
-- **Profile pictures:** Cloudinary only in production, set only through the upload endpoint.
-- **Production database:** read-only checks only. No writes, no keep-alive traffic, no load testing.
+**Known intermittent test failure** (seen in 3 of 5 full runs; the affected suites always pass alone).
+- **Latest evidence (14 Dec):** `MongoNetworkTimeoutError: connection <monitor> … timed out`, followed by `PoolClearedOnNetworkError`. The test's own in-memory `mongod` stopped answering for over 10 s, and one suite took 128 s.
+- **Host state at the time:** swap activity on the machine. No orphaned test databases were found.
+- **Conclusion:** a test-environment problem, not application logic.
 
-## Pending
-1. Open both PRs.
-2. Get the owner's approval for:
-   - merging and deploying, storage first
-   - the new index `one_payslip_per_employee_month`
-3. Follow `docs/STORAGE_DEPLOYMENT_CHECKLIST.md`, then `docs/PERFORMANCE_DEPLOYMENT_CHECKLIST.md`. These cover the backup, inventory, capacity check, smoke tests, live measurements and rollback.
-4. Measure one real payslip PDF's size (capacity planning).
-5. HR to re-upload the 8 lost profile pictures, once the storage release is live.
-6. Optional, owner's call: delete `sample_mflix` and the old `zorx_ms_staging` from Cluster0 to free about 156 MB.
-7. Later: remove `API_RATE_LIMIT=20000` from the paused staging API project.
+Earlier observations:
+- **Symptoms:** a few sign-ins return no data and existing routes answer 404 in one or two consecutive suites (`defaultWfh`, `persistentSession`, `onsiteWork`; earlier `sickLeaveEligibility`).
+- **Interpretation:** the test's in-memory database briefly returning no data. It is not reproducible as an authentication defect.
+- **Still open:** the root cause is not diagnosed.
+
+## Deploy plan (needs owner approval at each step)
+
+1. **Storage PR.** Follow `docs/STORAGE_DEPLOYMENT_CHECKLIST.md`: fresh backup, file inventory, capacity check, approval of the index `one_payslip_per_employee_month`.
+2. **Performance PR.** Follow `docs/PERFORMANCE_DEPLOYMENT_CHECKLIST.md`.
+3. **Feature PR**, opened after 1 and 2 are merged, so the diff shows only the feature commits.
+   - **New collections and indexes** (built on startup; need approval): `payrollentries` with unique `one_payroll_per_employee_month` and `period_1_status_1`; `payrollimports` with `period_1_createdAt_-1`.
+   - **New fields:** Attendance, Employee (`checkoutOverrides`) and OfficeSettings (`attendancePolicy`). They are additive; older builds ignore them.
+   - **No behaviour change until enabled:** the attendance rules stay off until a Super Admin enables them with a date.
+   - **Smoke tests:**
+     - as HR, prepare a draft for one consenting employee, preview it, then delete nothing
+     - check the Admin Attendance filters and the CSV export
+     - check the Attendance Report calendar
+   - **Never create test payroll for real employees in production.**
+4. **Rollback.**
+   - Backend: go back to the previous `main` merge commit, never below `a0b15c8`. Published payslips stay readable, because they are ordinary GridFS `PAYSLIP` records. Payroll entries and the new fields are ignored.
+   - Frontend: Vercel Instant Rollback.
+
+## Pending decisions and tasks
+
+1. **Approvals needed:**
+   - Is exactly 17:00 a half day or an early check-out?
+   - What happens to arrivals after 13:30?
+   - Are late minutes counted from 09:30 or 09:35?
+   - The rules' effective date.
+2. **After deploy:** HR sets Shijin P's 17:20 override (record `_id 6aabba950573c80dc46eb6bc`). It is effective from a date the owner chooses.
+3. **Open the three PRs, in order;** owner approval is needed for merges and deploys.
+4. **Measure one real payslip PDF's size** for capacity planning. Generated payslips are about 13 KB, so 19 × 12 ≈ 3 MB a year.
+6. **HR to check the sample payslip** (`docs/samples/sample-excel-payslip-synthetic.pdf`) and try one real Excel export on a local or staging stack before the first live month. Never upload real salaries to production before deploy approval.
+7. **HR re-uploads the 8 lost profile pictures** after the storage release.
+8. **Optional, owner's call:** delete `sample_mflix` and the old `zorx_ms_staging` from Cluster0, which frees about 156 MB.
+9. **Find the cause of the intermittent server-test failure** (see Tests).
+10. **Later:** remove `API_RATE_LIMIT=20000` from the paused staging API project.

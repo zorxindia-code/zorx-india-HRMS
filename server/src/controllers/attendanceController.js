@@ -1,3 +1,5 @@
+import { Employee } from '../models/Employee.js';
+import mongoose from 'mongoose';
 import { Attendance } from '../models/Attendance.js';
 import { OfficeSettings } from '../models/OfficeSettings.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -263,46 +265,92 @@ export const getMyAttendanceHistory = asyncHandler(async (req, res) => {
   sendSuccess(res, { data, meta: { total, page: pageNum, limit: limitNum } });
 });
 
-export const listAttendance = asyncHandler(async (req, res) => {
-  const { employeeId, departmentId, from, to, status, mode, page = 1, limit = 50 } = req.query;
+const PAGE_SIZES = [10, 20, 50];
+const LIST_STATUSES = new Set(Object.values(ATTENDANCE_STATUS));
 
+/**
+ * The one filter for the admin attendance list, its totals and its export.
+ * range: today | date (YYYY-MM-DD) | month (YYYY-MM) | all; legacy from/to still work.
+ */
+async function buildAttendanceFilter(q) {
   const filter = {};
-  if (employeeId) filter.employeeId = employeeId;
-  if (status) filter.status = status;
+  if (q.employeeId) {
+    if (!mongoose.isValidObjectId(q.employeeId)) throw ApiError.badRequest('Invalid employee filter.');
+    filter.employeeId = new mongoose.Types.ObjectId(String(q.employeeId));
+  }
+  if (q.status) {
+    if (!LIST_STATUSES.has(q.status)) throw ApiError.badRequest('Invalid status filter.');
+    filter.status = q.status;
+  }
   // Records predating attendanceMode have no value and count as OFFICE.
-  if (mode === ATTENDANCE_MODE.WFH) filter.attendanceMode = ATTENDANCE_MODE.WFH;
-  if (mode === ATTENDANCE_MODE.ONSITE) filter.attendanceMode = ATTENDANCE_MODE.ONSITE;
-  if (mode === ATTENDANCE_MODE.OFFICE) filter.attendanceMode = { $nin: [ATTENDANCE_MODE.WFH, ATTENDANCE_MODE.ONSITE] };
-  if (from || to) {
+  if (q.mode === ATTENDANCE_MODE.WFH) filter.attendanceMode = ATTENDANCE_MODE.WFH;
+  if (q.mode === ATTENDANCE_MODE.ONSITE) filter.attendanceMode = ATTENDANCE_MODE.ONSITE;
+  if (q.mode === ATTENDANCE_MODE.OFFICE) filter.attendanceMode = { $nin: [ATTENDANCE_MODE.WFH, ATTENDANCE_MODE.ONSITE] };
+
+  const day = (k) => new Date(`${k}T00:00:00Z`);
+  const isDay = (k) => /^\d{4}-\d{2}-\d{2}$/.test(k || '') && Number.isFinite(day(k).getTime());
+  if (q.range === 'today') {
+    filter.date = getStartOfDayUTC(new Date());
+  } else if (q.range === 'date') {
+    if (!isDay(q.date)) throw ApiError.badRequest('Please choose a valid date.');
+    filter.date = day(q.date);
+  } else if (q.range === 'month') {
+    const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(q.month || '');
+    if (!m) throw ApiError.badRequest('Please choose a valid month.');
+    filter.date = { $gte: new Date(Date.UTC(+m[1], +m[2] - 1, 1)), $lt: new Date(Date.UTC(+m[1], +m[2], 1)) };
+  } else if (q.range !== 'all' && (q.from || q.to)) {
     filter.date = {};
-    if (from) filter.date.$gte = new Date(from);
-    if (to) filter.date.$lte = new Date(to);
+    if (q.from) filter.date.$gte = new Date(q.from);
+    if (q.to) filter.date.$lte = new Date(q.to);
   }
-
-  const pageNum = Number(page) || 1;
-  const limitNum = Number(limit) || 50;
-
-  let query = Attendance.find(filter)
-    .populate({
-      path: 'employeeId',
-      select: 'firstName lastName employeeCode departmentId',
-      populate: { path: 'departmentId', select: 'name' },
-    })
-    .sort({ date: -1 })
-    .skip((pageNum - 1) * limitNum)
-    .limit(limitNum);
-
-  let records = await query;
-
-  if (departmentId) {
-    records = records.filter((r) => r.employeeId?.departmentId?._id?.toString() === departmentId);
+  if (q.departmentId) {
+    if (!mongoose.isValidObjectId(q.departmentId)) throw ApiError.badRequest('Invalid department filter.');
+    const ids = await Employee.find({ departmentId: q.departmentId }).distinct('_id');
+    filter.employeeId = filter.employeeId ? (ids.some((i) => i.equals(filter.employeeId)) ? filter.employeeId : { $in: [] }) : { $in: ids };
   }
+  return filter;
+}
 
-  const total = await Attendance.countDocuments(filter);
+const EMPLOYEE_POPULATE = { path: 'employeeId', select: 'firstName lastName employeeCode departmentId', populate: { path: 'departmentId', select: 'name' } };
 
+export const listAttendance = asyncHandler(async (req, res) => {
+  const filter = await buildAttendanceFilter(req.query);
+  const limitNum = PAGE_SIZES.includes(Number(req.query.limit)) ? Number(req.query.limit) : 10;
+  const pageNum = Math.max(1, Math.floor(Number(req.query.page) || 1));
+
+  // Page, total and the status totals of ALL matching records, in parallel.
+  const [records, total, byStatus, minutes] = await Promise.all([
+    Attendance.find(filter).populate(EMPLOYEE_POPULATE).sort({ date: -1, _id: -1 }).skip((pageNum - 1) * limitNum).limit(limitNum).lean(),
+    Attendance.countDocuments(filter),
+    Attendance.aggregate([{ $match: filter }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+    Attendance.aggregate([{ $match: filter }, { $group: { _id: null, worked: { $sum: '$totalWorkingMinutes' }, late: { $sum: '$lateMinutes' }, early: { $sum: { $ifNull: ['$earlyCheckoutMinutes', 0] } }, overtime: { $sum: '$overtimeMinutes' } } }]),
+  ]);
+  const summary = { total, byStatus: Object.fromEntries(byStatus.map((g) => [g._id, g.n])), workedMinutes: minutes[0]?.worked || 0, lateMinutes: minutes[0]?.late || 0, earlyCheckoutMinutes: minutes[0]?.early || 0, overtimeMinutes: minutes[0]?.overtime || 0 };
   // Each record says which clock its times are shown in (e.g. Dubai for the UAE office).
-  const withZone = records.map((r) => ({ ...(r.toObject?.() ?? r), displayTimeZone: displayTimeZoneFor(r.employeeId) }));
-  sendSuccess(res, { data: withZone, meta: { total, page: pageNum, limit: limitNum } });
+  const withZone = records.map((r) => ({ ...r, displayTimeZone: displayTimeZoneFor(r.employeeId) }));
+  sendSuccess(res, { data: withZone, meta: { total, page: pageNum, limit: limitNum, pages: Math.max(1, Math.ceil(total / limitNum)), summary } });
+});
+
+const csvCell = (v) => {
+  const t = v === null || v === undefined ? '' : String(v);
+  const safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; // no spreadsheet formulas
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+
+/** GET /attendance/export — every matching record (same filter as the list), CSV. */
+export const exportAttendance = asyncHandler(async (req, res) => {
+  const filter = await buildAttendanceFilter(req.query);
+  const records = await Attendance.find(filter).populate(EMPLOYEE_POPULATE).sort({ date: -1, _id: -1 }).limit(20000).lean();
+  const time = (d, zone) => (d ? new Date(d).toLocaleTimeString('en-IN', { timeZone: zone || 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : '');
+  const header = ['Date', 'Employee', 'Code', 'Department', 'Check in', 'Check out', 'Worked (min)', 'Late (min)', 'Early check-out (min)', 'Overtime (min)', 'Status', 'Mode'];
+  const lines = records.map((r) => {
+    const zone = displayTimeZoneFor(r.employeeId);
+    return [new Date(r.date).toISOString().slice(0, 10), `${r.employeeId?.firstName || ''} ${r.employeeId?.lastName || ''}`.trim(), r.employeeId?.employeeCode || '', r.employeeId?.departmentId?.name || '', time(r.checkIn?.timestamp, zone), time(r.checkOut?.timestamp, zone), r.totalWorkingMinutes || 0, r.lateMinutes || 0, r.earlyCheckoutMinutes || 0, r.overtimeMinutes || 0, r.status, r.attendanceMode || 'OFFICE'].map(csvCell).join(',');
+  });
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="attendance.csv"');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(`\uFEFF${[header.join(','), ...lines].join('\n')}`);
 });
 
 export const getEmployeeAttendance = asyncHandler(async (req, res) => {

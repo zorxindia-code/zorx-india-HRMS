@@ -6,6 +6,7 @@ import { getErrorMessage } from '../../services/apiClient.js';
 import { useToast } from '../../hooks/useToast.js';
 import { formatDate } from '../../utils/formatters.js';
 import { payslipPeriodLabel, payslipFileName } from '../../features/payslips/payslipFormat.js';
+import { formatPaise } from '../../features/payroll/payrollFormat.js';
 
 /** The signed-in employee's own payslips (the server only ever returns theirs). */
 export function Payslips() {
@@ -14,6 +15,10 @@ export function Payslips() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(null); // `${id}:open` | `${id}:download`
+  const [year, setYear] = useState('');
+  const [month, setMonth] = useState('');
+  const years = [...new Set(payslips.map((p) => p.payslipPeriod?.slice(0, 4)).filter(Boolean))].sort().reverse();
+  const shown = payslips.filter((p) => (!year || p.payslipPeriod?.startsWith(`${year}-`)) && (!month || p.payslipPeriod?.endsWith(`-${month}`)));
 
   const load = useCallback(() => {
     setLoading(true);
@@ -45,6 +50,22 @@ export function Payslips() {
         <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Payslips</h2>
         <p className="text-base text-slate-500 mt-1">Monthly payslips shared by HR.</p>
       </div>
+      {payslips.length > 1 && (
+        <div className="flex gap-2">
+          <select aria-label="Year" className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm" value={year} onChange={(e) => setYear(e.target.value)}>
+            <option value="">All years</option>
+            {years.map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+          <select aria-label="Month" className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm" value={month} onChange={(e) => setMonth(e.target.value)}>
+            <option value="">All months</option>
+            {['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map((m) => (
+              <option key={m} value={m}>{new Date(Date.UTC(2000, Number(m) - 1, 1)).toLocaleDateString('en-IN', { month: 'long', timeZone: 'UTC' })}</option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {loading ? (
         <ul className="space-y-3" aria-busy="true" aria-label="Loading payslips">
@@ -60,17 +81,19 @@ export function Payslips() {
             Try again
           </Button>
         </div>
+      ) : shown.length === 0 && payslips.length ? (
+        <p className="text-sm text-slate-500">No payslips for this month/year.</p>
       ) : payslips.length === 0 ? (
         <div className="flex flex-col items-center text-center py-14 px-4">
           <span className="w-20 h-20 rounded-full bg-brand-50 border border-brand-200 text-brand-700 flex items-center justify-center" aria-hidden="true">
             <ReceiptText size={32} />
           </span>
           <p className="mt-4 text-base font-bold text-slate-900">No payslips yet</p>
-          <p className="mt-1 text-sm text-slate-500 max-w-xs">Your payslips will appear here once HR uploads them.</p>
+          <p className="mt-1 text-sm text-slate-500 max-w-xs">Your payslips will appear here once HR publishes them.</p>
         </div>
       ) : (
         <ul className="space-y-3">
-          {payslips.map((slip) => (
+          {shown.map((slip) => (
             <li key={slip._id} className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <span className="w-11 h-11 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center shrink-0" aria-hidden="true">
@@ -78,7 +101,11 @@ export function Payslips() {
                 </span>
                 <div className="min-w-0">
                   <p className="text-base font-bold text-slate-900 truncate">{payslipPeriodLabel(slip.payslipPeriod)}</p>
-                  <p className="text-xs text-slate-500">Uploaded {formatDate(slip.updatedAt || slip.createdAt)}</p>
+                  {slip.netPaise !== undefined && <p className="text-sm font-bold text-brand-800 tabular-nums">Net {formatPaise(slip.netPaise)}</p>}
+                  <p className="text-xs text-slate-500">
+                    Published {formatDate(slip.publishedAt || slip.updatedAt || slip.createdAt)}
+                    {slip.publishedByName ? ` by ${slip.publishedByName}` : ''}
+                  </p>
                 </div>
               </div>
               {/* Full-width buttons on phones; inline from sm up. */}

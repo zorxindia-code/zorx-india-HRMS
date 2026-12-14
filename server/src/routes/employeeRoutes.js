@@ -7,8 +7,7 @@ import {
   createEmployeeSchema,
   updateEmployeeSchema,
   updateOwnProfileSchema,
-  updateStatusSchema,
-} from '../validators/employeeValidators.js';
+  updateStatusSchema, checkoutOverrideSchema } from '../validators/employeeValidators.js';
 import { profilePictureUpload } from '../services/fileStorageService.js';
 import { ApiError } from '../utils/ApiError.js';
 import { BACK_OFFICE_ROLES } from '../utils/constants.js';
@@ -41,6 +40,8 @@ router.patch(
   validateBody(updateStatusSchema),
   employeeController.updateEmployeeStatus
 );
+router.post('/:id/checkout-overrides', requireRole(...BACK_OFFICE_ROLES), validateBody(checkoutOverrideSchema), employeeController.addCheckoutOverride);
+router.delete('/:id/checkout-overrides/:overrideId', requireRole(...BACK_OFFICE_ROLES), employeeController.removeCheckoutOverride);
 router.patch('/:id/approve-account', requireRole(...BACK_OFFICE_ROLES), employeeController.approveUserAccount);
 router.patch('/:id/reject-account', requireRole(...BACK_OFFICE_ROLES), employeeController.rejectUserAccount);
 router.post(

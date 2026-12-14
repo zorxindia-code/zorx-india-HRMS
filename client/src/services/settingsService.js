@@ -19,3 +19,9 @@ export async function testEmailDelivery() {
   const { data } = await apiClient.post('/settings/mail/test');
   return data.data;
 }
+
+/** Company attendance rules (Super Admin only on the server). */
+export async function updateAttendancePolicy(payload) {
+  const { data } = await apiClient.patch('/settings/attendance-policy', payload);
+  return data.data;
+}

@@ -38,6 +38,21 @@ const employeeSchema = new mongoose.Schema(
     dailyTargetMinutes: { type: Number, default: null, min: 60, max: 720 },
     // Start of "overtime after N PM" for this employee (default 19:00 company time).
     overtimeCutoffTime: { type: String, default: null },
+    // Approved personal check-out times (e.g. 17:20), effective-dated. Used only to
+    // classify early check-out under the attendance policy — never for overtime.
+    checkoutOverrides: {
+      type: [
+        {
+          time: { type: String, required: true }, // HH:mm IST
+          effectiveFrom: { type: Date, required: true },
+          effectiveTo: { type: Date, default: null },
+          note: { type: String, default: '' },
+          setBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+          setAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
     // Optional own attendance site (HR/Admin only). When active, this employee's
     // check-in/out is GPS-validated against it instead of the main office.
     // Missing = the main office, as before (no default, older records unchanged).

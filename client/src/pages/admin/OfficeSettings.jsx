@@ -9,6 +9,7 @@ import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
 import { useGeolocation, LOCATION_STATUS } from '../../hooks/useGeolocation.js';
 import { EmailDeliveryCard } from './EmailDeliveryCard.jsx';
+import { AttendancePolicyCard } from '../../features/settings/AttendancePolicyCard.jsx';
 
 export function OfficeSettings() {
   const toast = useToast();
@@ -235,6 +236,8 @@ export function OfficeSettings() {
           </Button>
         </div>
       </form>
+
+      <AttendancePolicyCard policy={form.attendancePolicy} />
 
       <EmailDeliveryCard />
     </div>

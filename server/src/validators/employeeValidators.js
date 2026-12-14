@@ -96,3 +96,13 @@ export const updateOwnProfileSchema = z.object({
 export const updateStatusSchema = z.object({
   status: z.enum(['ACTIVE', 'INACTIVE']),
 });
+
+// Approved personal check-out times (attendance policy only; never overtime).
+export const checkoutOverrideSchema = z
+  .object({
+    time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:mm format, e.g. 17:20'),
+    effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'),
+    effectiveTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').nullable().optional(),
+    note: z.string().max(200).optional(),
+  })
+  .refine((v) => !v.effectiveTo || v.effectiveTo >= v.effectiveFrom, { path: ['effectiveTo'], message: 'End date must be on or after the start date.' });

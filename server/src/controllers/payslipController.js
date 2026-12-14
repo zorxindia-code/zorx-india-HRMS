@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { ProfileDocument } from '../models/ProfileDocument.js';
+import { PayrollEntry } from '../models/PayrollEntry.js';
 import { Employee } from '../models/Employee.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
@@ -28,10 +29,19 @@ const periodLabel = (period) => {
 export const listMyPayslips = asyncHandler(async (req, res) => {
   const employeeId = req.user.employeeId?._id;
   if (!employeeId) throw ApiError.forbidden('Only employees can view payslips.');
-  const payslips = await ProfileDocument.find({ employeeId, documentType: DOCUMENT_TYPE.PAYSLIP })
-    .select(PUBLIC_FIELDS)
-    .sort({ payslipPeriod: -1 });
-  sendSuccess(res, { data: payslips });
+  const [payslips, entries] = await Promise.all([
+    ProfileDocument.find({ employeeId, documentType: DOCUMENT_TYPE.PAYSLIP }).select(PUBLIC_FIELDS).sort({ payslipPeriod: -1 }).lean(),
+    // Published payroll (net salary, published date and publisher); uploaded PDFs have none.
+    PayrollEntry.find({ employeeId, status: 'PUBLISHED' }).select('period payslipDocumentId netPaise publishedAt publishedByName reference').lean(),
+  ]);
+  const byDoc = new Map(entries.map((e) => [String(e.payslipDocumentId), e]));
+  res.setHeader('Cache-Control', 'private, no-store');
+  sendSuccess(res, {
+    data: payslips.map((p) => {
+      const e = byDoc.get(String(p._id));
+      return e ? { ...p, netPaise: e.netPaise, publishedAt: e.publishedAt, publishedByName: e.publishedByName, reference: e.reference } : p;
+    }),
+  });
 });
 
 /** GET /documents/payslips — back office; optional employeeId / year / month filters. */
