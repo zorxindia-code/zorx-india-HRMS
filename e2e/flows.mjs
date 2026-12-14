@@ -41,7 +41,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const file = (name) => `${OUT}${name}`;
 fs.writeFileSync(file('id-proof.pdf'), pdf);
 fs.writeFileSync(file('payslip.pdf'), Buffer.from('%PDF-1.4\n% e2e payslip\n%%EOF'));
-fs.writeFileSync(file('photo.png'), Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex'));
+fs.writeFileSync(file('photo.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') /* valid 1×1 PNG */);
 
 const b = await browser();
 const asha = await (await context(b)).newPage();
@@ -207,22 +207,29 @@ await step('Employee sees and downloads their payslip', async () => {
 }, asha);
 
 // ---------- Profile picture ----------
-await step('Profile picture: clear message when Cloudinary is not configured (never stored on disk)', async () => {
+await step('Employee without a picture shows initials', async () => {
+  await asha.goto(BASE + '/profile');
+  await asha.getByText('AT', { exact: true }).first().waitFor({ timeout: 10000 });
+}, asha);
+await step('Profile picture: stored on Cloudinary when configured, otherwise a clear refusal (never on disk)', async () => {
   await asha.goto(BASE + '/profile');
   const wait = asha.waitForResponse((r) => r.url().endsWith('/employees/me/profile-picture'));
   await asha.locator('input[type="file"][accept*="image"]').first().setInputFiles(file('photo.png'));
   const res = await wait;
-  expect(res.status() === 503, `status ${res.status()}`);
-  await asha.getByText(/not configured/i).first().waitFor({ timeout: 5000 });
-}, asha);
-await step('Employee without a picture shows initials', async () => {
-  expect(await asha.getByText('AT', { exact: true }).count(), 'initials not shown');
+  if (res.status() === 200) {
+    const url = (await res.json()).data.profileImage;
+    expect(/^https:\/\/res\.cloudinary\.com\/.+\/profile-pictures\/.+\.webp$/.test(url), `unexpected picture URL ${url}`);
+  } else {
+    expect(res.status() === 503, `status ${res.status()}`);
+    await asha.getByText(/not configured/i).first().waitFor({ timeout: 5000 });
+  }
 }, asha);
 
 // ---------- Reports / export ----------
 await step('Attendance report export downloads a CSV', async () => {
   await hr.goto(BASE + '/admin/reports');
   await hr.getByRole('button', { name: 'Attendance' }).click();
+  await hr.waitForFunction(() => [...document.querySelectorAll('select option')].some((o) => /Asha/.test(o.textContent)), null, { timeout: 15000 });
   const { sel, opts } = await selectWith(hr, (o) => /Asha/.test(o.t));
   await sel.selectOption(opts.find((o) => /Asha/.test(o.t)).v);
   await hr.waitForTimeout(1000);
