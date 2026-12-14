@@ -1,9 +1,8 @@
 import { apiClient } from './apiClient.js';
-import { rememberRead, invalidateRead } from './readCache.js';
+import { readAndRemember, invalidateRead } from './readCache.js';
 
 export async function listEmployees(params = {}) {
-  const { data } = await apiClient.get('/employees', { params });
-  rememberRead('employees', params, data);
+  const data = await readAndRemember('employees', params, async () => (await apiClient.get('/employees', { params })).data);
   return data;
 }
 
@@ -52,9 +51,8 @@ export async function uploadProfilePicture(id, file) {
 }
 
 export async function getMyProfile() {
-  const { data } = await apiClient.get('/employees/me/profile');
-  rememberRead('employees/me/profile', null, data.data);
-  return data.data;
+  const data = await readAndRemember('employees/me/profile', null, async () => (await apiClient.get('/employees/me/profile')).data.data);
+  return data;
 }
 
 export async function updateMyProfile(payload) {

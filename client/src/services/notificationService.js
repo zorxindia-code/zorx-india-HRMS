@@ -1,9 +1,8 @@
 import { apiClient } from './apiClient.js';
-import { rememberRead, invalidateRead } from './readCache.js';
+import { readAndRemember, invalidateRead } from './readCache.js';
 
 export async function listNotifications(params = {}) {
-  const { data } = await apiClient.get('/notifications', { params });
-  rememberRead('notifications', params, data);
+  const data = await readAndRemember('notifications', params, async () => (await apiClient.get('/notifications', { params })).data);
   return data;
 }
 

@@ -140,10 +140,12 @@ export function AdminDashboard() {
     // attendance at once (it used to mount only after the dashboard data — a second,
     // sequential request — and then fetch today's record again).
     return (
-      <div className="space-y-6 pb-8">
-        <div className="h-24 bg-slate-100 rounded-3xl animate-pulse" />
+      // Spacing, header height (98 px at desktop width) and stat-grid gap match the loaded
+      // layout, so nothing below moves when the analytics arrive.
+      <div className="space-y-8 pb-8">
+        <div className="h-[98px] bg-slate-100 rounded-3xl animate-pulse" />
         {isHr && <MyPunchStation />}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <CardSkeleton key={i} />
           ))}

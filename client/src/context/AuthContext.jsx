@@ -140,9 +140,10 @@ export function AuthProvider({ children }) {
 
   // Cached reference data belongs to exactly one signed-in account: a different
   // user (or logout) clears it before anything can be read (services/readCache.js).
-  useEffect(() => {
-    setCacheOwner(user ? `${user.id || user._id}|${user.role}` : null);
-  }, [user]);
+  // Set during render, not in an effect: pages that mount in the same render as an
+  // account switch (e.g. another tab signed in someone else) must never peek at the
+  // previous account's data. Idempotent — a no-op while the user is unchanged.
+  setCacheOwner(user ? `${user.id || user._id}|${user.role}` : null);
 
   const value = useMemo(
     () => ({ user, loading, connecting, authError, retryAuth: loadUser, login, logout, logoutAll, refreshUser }),

@@ -81,8 +81,12 @@ export const createEmployee = asyncHandler(async (req, res) => {
 export const listEmployees = asyncHandler(async (req, res) => {
   const { search = '', departmentId, status, authStatus, page = 1, limit = 20 } = req.query;
 
-  // Exclude SUPER_ADMIN users from the employee directory
-  const superAdminUsers = await User.find({ role: 'SUPER_ADMIN' }).select('_id');
+  // Exclude SUPER_ADMIN users from the employee directory. The account-status lookup (when
+  // filtered) runs alongside it: one database round trip instead of two.
+  const [superAdminUsers, matchingUsers] = await Promise.all([
+    User.find({ role: 'SUPER_ADMIN' }).select('_id'),
+    authStatus ? User.find({ status: authStatus }).select('_id') : null,
+  ]);
   const superAdminUserIds = superAdminUsers.map((u) => u._id);
 
   const filter = {
@@ -91,7 +95,6 @@ export const listEmployees = asyncHandler(async (req, res) => {
   if (status) filter.status = status;
   if (departmentId) filter.departmentId = departmentId;
   if (authStatus) {
-    const matchingUsers = await User.find({ status: authStatus }).select('_id');
     filter.userId = { $in: matchingUsers.map((u) => u._id), $nin: superAdminUserIds };
   }
   if (search) {

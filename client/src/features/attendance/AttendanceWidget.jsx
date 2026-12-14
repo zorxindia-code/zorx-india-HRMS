@@ -62,9 +62,11 @@ export function AttendanceWidget({ data }) {
   };
 
   if (loading) {
-    // Same height as the loaded card (501–541 px measured, 1366/1100/820 px wide), so the
-    // content below does not jump when today's attendance arrives (CLS was 0.33–0.44).
-    return <Card className="h-full min-h-[510px] animate-pulse bg-slate-100" />;
+    // Same height as the loaded card (517 px before check-in at 1366 px; 501–541 px across
+    // states and widths), so the content below does not jump when today's attendance arrives.
+    // Its own key: the loaded card mounts as a new element instead of reusing this one, so
+    // Chrome does not score the skeleton turning into content as a layout shift.
+    return <Card key="skeleton" className="h-full min-h-[517px] animate-pulse bg-slate-100" />;
   }
 
   const transientBanner = (() => {
@@ -99,7 +101,7 @@ export function AttendanceWidget({ data }) {
   })();
 
   return (
-    <Card className="h-full flex flex-col border-brand-200/80 shadow-md relative overflow-hidden bg-gradient-to-b from-white via-white to-brand-50/20">
+    <Card key="loaded" className="h-full flex flex-col border-brand-200/80 shadow-md relative overflow-hidden bg-gradient-to-b from-white via-white to-brand-50/20">
       {/* Widget Header */}
       <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
         <div className="flex items-center gap-2.5">

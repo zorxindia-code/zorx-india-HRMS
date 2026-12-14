@@ -4,26 +4,41 @@
  * Mumbai ≈ 230 ms) just to re-read the same account it read a moment ago.
  *
  * Safety:
- *  - TTL is short (PRINCIPAL_CACHE_MS, default 90 s; 0 = off). 90 s rather than 15 s
- *    so the app's once-a-minute refreshes and page changes reuse it (2026-12 perf work).
+ *  - TTL is short. 90 s (PRINCIPAL_CACHE_MS; 0 = off) only while this instance's change
+ *    stream on users/employees is live (services/principalWatch.js): then a change made
+ *    by ANY instance or outside the app (Atlas console, scripts) clears the cache within
+ *    about a second. Without a live stream it falls back to 15 s, the pre-2026-12 value,
+ *    so nothing is ever cached longer than before unless the stream is confirmed live.
  *  - ANY write to a User or Employee through Mongoose (save, update*, delete*,
  *    insertMany, bulkWrite — hooks in models/User.js and models/Employee.js)
  *    clears the whole cache at once, so a deactivation, role or permission
- *    change made in the app applies to the very next request.
+ *    change made in the app applies to the very next request on this instance.
  *  - A read that started before such a write is never stored (generation check).
  *  - Each request receives its own fresh Mongoose documents; nothing is shared.
  *  - /auth/login, /auth/refresh and password changes never use it.
- *  The only staleness is a change made OUTSIDE the app (database console,
- *  scripts), visible within PRINCIPAL_CACHE_MS. One Render instance = one cache.
  */
-const DEFAULT_TTL_MS = 90_000;
+const LIVE_TTL_MS = 90_000;
+const FALLBACK_TTL_MS = 15_000;
 const MAX_ENTRIES = 500;
+
+let watchLive = false;
 
 const ttlMs = () => {
   const raw = process.env.PRINCIPAL_CACHE_MS;
-  if (raw !== undefined && raw !== '') return Math.max(0, Number(raw) || 0);
-  return process.env.NODE_ENV === 'test' ? 0 : DEFAULT_TTL_MS;
+  let live;
+  if (raw !== undefined && raw !== '') live = Math.max(0, Number(raw) || 0);
+  else live = process.env.NODE_ENV === 'test' ? 0 : LIVE_TTL_MS;
+  return watchLive ? live : Math.min(live, FALLBACK_TTL_MS);
 };
+
+/** Set by services/principalWatch.js: true only while its change stream is confirmed open. */
+export function setPrincipalWatchLive(live) {
+  if (watchLive === Boolean(live)) return;
+  watchLive = Boolean(live);
+  invalidatePrincipalCache(); // entries stored under the other TTL are not reused
+}
+
+export const principalCacheTtlMs = () => ttlMs();
 
 let generation = 0;
 const entries = new Map(); // userId -> { at, gen, user, employee }

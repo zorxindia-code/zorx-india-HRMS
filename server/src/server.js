@@ -3,6 +3,7 @@ import { connectDB, ensureCollections } from './config/db.js';
 import { env } from './config/env.js';
 import { migrateContentCalendarClients } from './seed/migrateContentCalendarClients.js';
 import { getMailProvider, mailConfigWarnings } from './services/mailService.js';
+import { watchPrincipalChanges } from './services/principalWatch.js';
 
 async function main() {
   // Cold start (Render Free wakes the instance on the first request): open the port
@@ -10,13 +11,16 @@ async function main() {
   // (createApp's dbReady gate); /health and /api/version answer immediately.
   const dbReady = connectDB();
   dbReady
-    .then(() =>
+    .then(() => {
+      // Keeps the signed-in-user cache in step with changes made by other instances or
+      // outside the app (falls back to a 15 s cache if change streams are unavailable).
+      watchPrincipalChanges();
       // Housekeeping, off the request path.
-      Promise.all([
+      return Promise.all([
         ensureCollections(),
         migrateContentCalendarClients().catch((err) => console.error('[server] Migration warning:', err)),
-      ])
-    )
+      ]);
+    })
     .catch((err) => {
       console.error('[server] Failed to connect to MongoDB:', err);
       process.exit(1);

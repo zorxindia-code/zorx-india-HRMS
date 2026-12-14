@@ -1,0 +1,14 @@
+{
+  "name": "zorx-hrms-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Browser end-to-end tests for ZORX HRMS against the Render backend (local two-instance stack). See README.md.",
+  "scripts": {
+    "test": "node flows.mjs",
+    "test:cache": "node cache-session.mjs",
+    "backend:local": "node local-backend.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1"
+  }
+}

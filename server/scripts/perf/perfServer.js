@@ -10,7 +10,7 @@
 //        ms, database commands, sequential database round trips ("waves"), bytes
 import net from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 
 const API_RTT = Number(process.env.PERF_API_RTT_MS ?? 250);
 const DB_RTT = Number(process.env.PERF_DB_RTT_MS ?? 200);
@@ -32,12 +32,15 @@ function latencyProxy(targetPort, rttMs) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 }
 
-const mongod = await MongoMemoryServer.create();
-const directUri = mongod.getUri();
-const proxyPort = await latencyProxy(Number(new URL(directUri).port), DB_RTT);
+// A one-node replica set, like Atlas (change streams available to the account-cache watcher).
+const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+await replSet.waitUntilRunning();
+const memberPort = Number(replSet.servers[0].instanceInfo.port);
+const directUri = `mongodb://127.0.0.1:${memberPort}/?directConnection=true`;
+const proxyPort = await latencyProxy(memberPort, DB_RTT);
 
 process.env.NODE_ENV = process.env.NODE_ENV || 'production';
-process.env.MONGODB_URI = `mongodb://127.0.0.1:${proxyPort}/`;
+process.env.MONGODB_URI = `mongodb://127.0.0.1:${proxyPort}/?directConnection=true`;
 process.env.MONGODB_DB = 'zorx_perf';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'perf-lab-secret-not-used-anywhere-else-0123456789';
 process.env.CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || 'http://localhost:4173';
@@ -54,9 +57,13 @@ const als = new AsyncLocalStorage();
 const byRequestId = new Map();
 const log = [];
 
-// Same as config/db.js connectDB (Render: driver defaults) plus command monitoring.
+// Same as config/db.js connectDB (Render: minPoolSize, otherwise driver defaults) plus command
+// monitoring, and the account-cache change stream as server.js starts it.
 mongoose.set('strictQuery', true);
-const dbReady = mongoose.connect(process.env.MONGODB_URI, { dbName: 'zorx_perf', monitorCommands: true }).then(() => {
+const { env } = await import('../../src/config/env.js');
+const { watchPrincipalChanges } = await import('../../src/services/principalWatch.js');
+const dbReady = mongoose.connect(process.env.MONGODB_URI, { dbName: 'zorx_perf', monitorCommands: true, minPoolSize: env.mongoMinPoolSize }).then(() => {
+  watchPrincipalChanges();
   const client = mongoose.connection.getClient();
   client.on('commandStarted', (e) => {
     const s = als.getStore();

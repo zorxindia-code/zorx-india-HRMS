@@ -1,5 +1,5 @@
 import { apiClient } from './apiClient.js';
-import { rememberRead, invalidateRead } from './readCache.js';
+import { readAndRemember, invalidateRead } from './readCache.js';
 
 export async function createLeave(payload) {
   const { data } = await apiClient.post('/leaves', payload);
@@ -9,9 +9,8 @@ export async function createLeave(payload) {
 
 // Remembered for instant re-display while the page fetches fresh balances (memory only).
 export async function getMyLeaves() {
-  const { data } = await apiClient.get('/leaves/me');
-  rememberRead('leaves/me', null, data.data);
-  return data.data;
+  const data = await readAndRemember('leaves/me', null, async () => (await apiClient.get('/leaves/me')).data.data);
+  return data;
 }
 
 export async function cancelLeave(id) {
