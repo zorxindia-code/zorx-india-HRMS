@@ -72,6 +72,7 @@ router.get('/network-status', attendanceController.getNetworkStatus);
 router.get('/me', attendanceController.getMyAttendanceHistory);
 
 router.get('/', requireRole(...BACK_OFFICE_ROLES), attendanceController.listAttendance);
+router.get('/export', requireRole(...BACK_OFFICE_ROLES), attendanceController.exportAttendance);
 router.get('/:employeeId', requireRole(...BACK_OFFICE_ROLES), attendanceController.getEmployeeAttendance);
 
 export default router;
