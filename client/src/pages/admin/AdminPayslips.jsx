@@ -11,6 +11,7 @@ import * as employeeService from '../../services/employeeService.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
+import { PayrollPanel } from '../../features/payroll/PayrollPanel.jsx';
 import { payslipPeriodLabel, currentPayslipPeriod, PAYSLIP_MONTHS } from '../../features/payslips/payslipFormat.js';
 
 const MAX_SIZE_BYTES = 5 * 1024 * 1024;
@@ -20,8 +21,37 @@ const CURRENT = currentPayslipPeriod();
 const CURRENT_YEAR = Number(CURRENT.slice(0, 4));
 const YEARS = Array.from({ length: 6 }, (_, i) => String(CURRENT_YEAR - i));
 
-/** HR/Admin: upload monthly payslip PDFs per employee and review what's been uploaded. */
+/** Super Admin / HR: monthly payroll (generated PDF payslips) or upload existing payslip PDFs. */
 export function AdminPayslips() {
+  const [tab, setTab] = useState('payroll');
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Payroll &amp; Payslips</h2>
+          <p className="text-base text-slate-500 mt-1">Prepare and publish monthly payslips, or upload existing PDFs. Each employee sees only their own.</p>
+        </div>
+        <div role="tablist" className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+          {[['payroll', 'Monthly payroll'], ['upload', 'Upload PDF']].map(([k, l]) => (
+            <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold ${tab === k ? 'bg-brand-500 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      {tab === 'payroll' ? (
+        <Card padded={false} className="p-5">
+          <PayrollPanel />
+        </Card>
+      ) : (
+        <UploadPayslips />
+      )}
+    </div>
+  );
+}
+
+/** Upload monthly payslip PDFs per employee and review what's been uploaded (unchanged workflow). */
+function UploadPayslips() {
   const toast = useToast();
   const fileInput = useRef(null);
 
@@ -136,10 +166,6 @@ export function AdminPayslips() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Payslips</h2>
-        <p className="text-base text-slate-500 mt-1">Upload monthly payslip PDFs. Each employee sees only their own.</p>
-      </div>
 
       <Card padded={false} className="p-5">
         <h3 className="font-semibold text-slate-900 mb-4">Upload Payslip</h3>

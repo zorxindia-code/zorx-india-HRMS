@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, CalendarClock, Users, ListChecks, AlertTriangle, FileBarChart, Wallet } from 'lucide-react';
+import { Download, CalendarClock, Users, ListChecks, AlertTriangle, FileBarChart } from 'lucide-react';
 import { Card, CardHeader } from '../../components/Card.jsx';
 import { Input, Select } from '../../components/Input.jsx';
 import { Button } from '../../components/Button.jsx';
@@ -12,9 +12,6 @@ import {
   downloadReportCsv,
 } from '../../services/reportService.js';
 import { useToast } from '../../hooks/useToast.js';
-import { useAuth } from '../../hooks/useAuth.js';
-import { BACK_OFFICE_ROLES } from '../../utils/constants.js';
-import { SalaryReport } from '../../features/reports/SalaryReport.jsx';
 import { AttendanceCalendarReport } from '../../features/reports/AttendanceCalendarReport.jsx';
 import { LeaveReport } from '../../features/reports/LeaveReport.jsx';
 
@@ -24,8 +21,8 @@ const REPORT_TABS = [
   { key: 'leave', label: 'Leave', icon: CalendarClock },
   { key: 'tasks', label: 'Tasks', icon: ListChecks },
 ];
-// Super Admin and HR (Admin) only; the API enforces the same roles.
-const SALARY_TAB = { key: 'salary', label: 'Salary', icon: Wallet };
+// The Salary tab was attendance only (check-in/out, overtime): consolidated into the
+// Attendance Report and the attendance export; salary figures live in Payroll & Payslips.
 
 const EMPLOYEE_STATUS_OPTIONS = ['', 'ACTIVE', 'INACTIVE'];
 const TASK_STATUS_OPTIONS = ['', 'TODO', 'IN_PROGRESS', 'IN_REVIEW', 'COMPLETED', 'CANCELLED'];
@@ -37,13 +34,10 @@ const REPORT_CONFIG = {
 
 export function Reports() {
   const toast = useToast();
-  const { user } = useAuth();
-  const canSeeSalary = BACK_OFFICE_ROLES.includes(user?.role);
-  const tabs = canSeeSalary ? [...REPORT_TABS, SALARY_TAB] : REPORT_TABS;
+  const tabs = REPORT_TABS;
   const [activeTab, setActiveTab] = useState('attendance');
-  const isSalary = activeTab === 'salary';
-  // These tabs load their own data (Salary: Generate Report; Attendance: employee + month; Leave: filters + statistics).
-  const isCalendarTab = isSalary || activeTab === 'attendance' || activeTab === 'leave';
+  // These tabs load their own data (Attendance: employee + month; Leave: filters + statistics).
+  const isCalendarTab = activeTab === 'attendance' || activeTab === 'leave';
   const [departments, setDepartments] = useState([]);
 
   const [filters, setFilters] = useState({
@@ -113,11 +107,7 @@ export function Reports() {
       <Card padded={false} className="p-4 sm:p-5">
         <Tabs tabs={tabs} active={activeTab} onChange={setActiveTab} />
 
-        {isSalary ? (
-          <div className="pt-6">
-            <SalaryReport />
-          </div>
-        ) : activeTab === 'attendance' ? (
+        {activeTab === 'attendance' ? (
           <div className="pt-6">
             <AttendanceCalendarReport />
           </div>

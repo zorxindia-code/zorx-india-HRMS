@@ -46,7 +46,7 @@ export const adminNavItems = [
   { to: '/admin/onsite-work', label: 'Onsite Work', icon: MapPin, permission: PERMISSIONS.ONSITE_WORK_REVIEW },
   { to: '/admin/tasks', label: 'Tasks', icon: ListChecks },
   { to: '/admin/content-calendar', label: 'Content Calendar', icon: CalendarDays },
-  { to: '/admin/payslips', label: 'Payslips', icon: ReceiptText },
+  { to: '/admin/payslips', label: 'Payroll & Payslips', icon: ReceiptText },
   { to: '/admin/holidays', label: 'Holidays', icon: PartyPopper },
   { to: '/admin/departments', label: 'Departments', icon: Building2 },
   { to: '/admin/announcements', label: 'Announcements', icon: Megaphone },

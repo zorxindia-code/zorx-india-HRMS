@@ -60,3 +60,13 @@ export async function updateMyProfile(payload) {
   invalidateRead('employees/me/profile');
   return data.data;
 }
+
+/** Approved personal check-out time from a date (HR / Super Admin; attendance rules only, never overtime). */
+export async function addCheckoutOverride(id, payload) {
+  const { data } = await apiClient.post(`/employees/${id}/checkout-overrides`, payload);
+  return data.data;
+}
+export async function removeCheckoutOverride(id, overrideId) {
+  const { data } = await apiClient.delete(`/employees/${id}/checkout-overrides/${overrideId}`);
+  return data.data;
+}

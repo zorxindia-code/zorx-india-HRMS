@@ -10,6 +10,7 @@ import { StatusBadge, PriorityBadge } from '../../components/StatusBadge.jsx';
 import { EmptyState } from '../../components/EmptyState.jsx';
 import { Avatar } from '../../components/Avatar.jsx';
 import { EditEmployeeModal } from '../../features/employees/EditEmployeeModal.jsx';
+import { CheckoutOverridesCard } from '../../features/employees/CheckoutOverridesCard.jsx';
 import * as employeeService from '../../services/employeeService.js';
 import * as departmentService from '../../services/departmentService.js';
 import * as attendanceService from '../../services/attendanceService.js';
@@ -179,6 +180,8 @@ export function EmployeeDetail() {
           )}
         </Card>
       </div>
+
+      <CheckoutOverridesCard key={employee._id} employee={employee} />
 
       <Card padded={false} className="p-5">
         <CardHeader title="Recent Attendance" />

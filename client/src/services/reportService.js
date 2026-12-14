@@ -23,11 +23,6 @@ export async function getLeaveStats(params) {
 }
 
 /** Salary Report rows plus meta (month label, employee scope, total). */
-export async function getSalaryReport(params) {
-  const { data } = await apiClient.get('/reports/salary', { params });
-  return { rows: data.data, meta: data.meta };
-}
-
 export async function downloadReportCsv(path, params = {}) {
   return downloadReportFile(path, params, 'csv');
 }
