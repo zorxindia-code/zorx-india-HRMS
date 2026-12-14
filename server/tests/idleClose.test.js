@@ -7,7 +7,7 @@ import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createDatabaseGate } from '../src/config/db.js';
-import { createIdleCloser, createServerlessApp, idleCloseMsFromEnv } from '../src/serverless.js';
+import { createIdleCloser, createServerlessApp, idleCloseMsFromEnv, captureVercelWaitUntil } from '../src/serverless.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -64,7 +64,7 @@ describe('database gate close / reconnect', () => {
 
 describe('idle closer', () => {
   function appWith(idleMs, close, waitUntil = jest.fn()) {
-    const closer = createIdleCloser({ idleMs, close, waitUntil });
+    const closer = createIdleCloser({ idleMs, close, captureWaitUntil: () => waitUntil });
     const app = express();
     app.use(closer);
     app.get('/x', (req, res) => res.json({ ok: true }));
@@ -75,16 +75,63 @@ describe('idle closer', () => {
     return { app, closer, waitUntil };
   }
 
-  test('closes once after the idle time, keeping the instance awake with waitUntil', async () => {
-    const close = jest.fn();
+  test('closes once after the idle time; the request keeps its invocation awake until the close has finished', async () => {
+    let closed = false;
+    const close = jest.fn(async () => {
+      await sleep(20);
+      closed = true;
+    });
     const { app, waitUntil, closer } = appWith(80, close);
     await request(app).get('/x');
     expect(closer.stats().armed).toBe(true);
-    expect(waitUntil).toHaveBeenCalledTimes(1);
-    expect(waitUntil.mock.calls[0][0]).toBeInstanceOf(Promise);
-    await sleep(150);
+    expect(waitUntil).toHaveBeenCalledTimes(1); // captured during the request
+    let settledAt = null;
+    waitUntil.mock.calls[0][0].then(() => (settledAt = closed));
+    await sleep(60);
+    expect(settledAt).toBeNull(); // still held: idle window not over
+    await sleep(120);
     expect(close).toHaveBeenCalledTimes(1);
-    expect(closer.stats().armed).toBe(false);
+    expect(settledAt).toBe(true); // released only after the client was closed
+    expect(closer.stats()).toEqual({ inFlight: 0, armed: false, held: 0 });
+  });
+
+  test('a newer request takes over: the older keep-alive is released at once, the newest is held', async () => {
+    const close = jest.fn();
+    const { app, waitUntil, closer } = appWith(200, close);
+    await request(app).get('/x');
+    let firstReleased = false;
+    waitUntil.mock.calls[0][0].then(() => (firstReleased = true));
+    await request(app).get('/x');
+    await sleep(5);
+    expect(firstReleased).toBe(true);
+    expect(closer.stats().held).toBe(1);
+  });
+
+  test('outside a Vercel invocation (no context) nothing breaks', async () => {
+    const close = jest.fn();
+    const closer = createIdleCloser({ idleMs: 50, close, captureWaitUntil: () => null });
+    const app = express();
+    app.use(closer);
+    app.get('/x', (req, res) => res.json({ ok: true }));
+    expect((await request(app).get('/x')).status).toBe(200);
+    await sleep(100);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  test('captures the real Vercel request context waitUntil (the global context symbol)', () => {
+    const fn = jest.fn();
+    const key = Symbol.for('@vercel/request-context');
+    const saved = globalThis[key];
+    globalThis[key] = { get: () => ({ waitUntil: fn }) };
+    try {
+      const captured = captureVercelWaitUntil();
+      captured(Promise.resolve());
+      expect(fn).toHaveBeenCalledTimes(1);
+      globalThis[key] = { get: () => ({}) };
+      expect(captureVercelWaitUntil()).toBeNull();
+    } finally {
+      globalThis[key] = saved;
+    }
   });
 
   test('every new request postpones the close; nothing closes while a request is in flight', async () => {
@@ -141,7 +188,7 @@ describe('serverless app with a real database', () => {
     // off Vercel trackDatabasePool is a no-op, so attach is counted through VERCEL=1
     process.env.VERCEL = '1';
     try {
-      const { app } = createServerlessApp({ connect, attach, idleMs: 150, waitUntil });
+      const { app } = createServerlessApp({ connect, attach, idleMs: 150, captureWaitUntil: () => waitUntil });
       // A database-backed route: sign-in for an unknown account → 401 after a User lookup.
       const login = () => request(app).post('/api/auth/login').send({ email: 'nobody@example.test', password: 'Wrong@12345' });
       expect((await login()).status).toBe(401);

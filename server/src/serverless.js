@@ -19,7 +19,7 @@
 //  - No timers, cron jobs or background workers exist in this app, so there is
 //    nothing that could run twice across instances.
 import mongoose from 'mongoose';
-import { attachDatabasePool, waitUntil as vercelWaitUntil } from '@vercel/functions';
+import { attachDatabasePool } from '@vercel/functions';
 import { createApp } from './app.js';
 import { connectDB, createDatabaseGate } from './config/db.js';
 import { env } from './config/env.js';
@@ -43,45 +43,58 @@ export function idleCloseMsFromEnv(onVercel = isVercel()) {
   return onVercel ? 15_000 : 0;
 }
 
+/** The current invocation's waitUntil, captured while the request is in progress (null off Vercel). */
+export function captureVercelWaitUntil() {
+  const context = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+  return context?.waitUntil ? context.waitUntil.bind(context) : null;
+}
+
 /**
  * Counts API requests in flight; when the instance has been idle for `idleMs`,
- * calls `close()`. `waitUntil` keeps a serverless instance awake until then (no
- * timers run while an instance is suspended). idleMs 0 = off.
+ * calls `close()`. No timers run while a serverless instance is suspended, so
+ * every request registers a keep-alive promise with its own invocation's
+ * waitUntil — captured at the START of the request, because outside the request
+ * context Vercel's waitUntil is a silent no-op. The promise settles when a newer
+ * request takes over, or when the idle window ends and the close has finished.
+ * idleMs 0 = off.
  */
-export function createIdleCloser({ idleMs, close, waitUntil = null }) {
+export function createIdleCloser({ idleMs, close, captureWaitUntil = captureVercelWaitUntil }) {
   let inFlight = 0;
   let timer = null;
-  let settle = null;
+  const keepAlive = new Set(); // resolvers of requests still holding their instance awake
+  const releaseKeepAlive = () => {
+    for (const resolve of keepAlive) resolve();
+    keepAlive.clear();
+  };
   const disarm = () => {
     if (!timer) return;
     clearTimeout(timer);
     timer = null;
-    settle();
   };
   const arm = () => {
-    const done = new Promise((resolve) => {
-      settle = resolve;
-      timer = setTimeout(async () => {
-        timer = null;
-        try {
-          if (inFlight === 0) await close();
-        } finally {
-          resolve();
-        }
-      }, idleMs);
-    });
-    if (waitUntil) {
+    timer = setTimeout(async () => {
+      timer = null;
       try {
-        waitUntil(done);
-      } catch {
-        // outside a request context: the timer still runs while the instance is awake
+        if (inFlight === 0) await close();
+      } finally {
+        if (inFlight === 0) releaseKeepAlive();
       }
-    }
+    }, idleMs);
   };
   const middleware = (req, res, next) => {
     if (!idleMs) return next();
     inFlight += 1;
     disarm();
+    releaseKeepAlive(); // this request now keeps the instance awake
+    const waitUntil = captureWaitUntil();
+    if (waitUntil) {
+      const held = new Promise((resolve) => keepAlive.add(resolve));
+      try {
+        waitUntil(held);
+      } catch {
+        // no invocation to extend: the timer still runs while the instance is awake
+      }
+    }
     let released = false;
     const release = () => {
       if (released) return;
@@ -93,11 +106,11 @@ export function createIdleCloser({ idleMs, close, waitUntil = null }) {
     res.on('close', release);
     next();
   };
-  middleware.stats = () => ({ inFlight, armed: Boolean(timer) });
+  middleware.stats = () => ({ inFlight, armed: Boolean(timer), held: keepAlive.size });
   return middleware;
 }
 
-export function createServerlessApp({ connect = connectDB, attach = attachDatabasePool, idleMs = idleCloseMsFromEnv(), waitUntil = vercelWaitUntil } = {}) {
+export function createServerlessApp({ connect = connectDB, attach = attachDatabasePool, idleMs = idleCloseMsFromEnv(), captureWaitUntil = captureVercelWaitUntil } = {}) {
   let closes = 0;
   const gate = createDatabaseGate({
     // Every (re)connect creates a new MongoClient: register each one with Vercel.
@@ -113,7 +126,7 @@ export function createServerlessApp({ connect = connectDB, attach = attachDataba
   });
   const idleCloser = createIdleCloser({
     idleMs,
-    waitUntil,
+    captureWaitUntil,
     close: async () => {
       if (await gate.close()) {
         closes += 1;
