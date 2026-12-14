@@ -7,7 +7,7 @@ import { User } from '../src/models/User.js';
 import { Employee } from '../src/models/Employee.js';
 import { ROLES } from '../src/utils/constants.js';
 import { watchPrincipalChanges, isIgnorableChange } from '../src/services/principalWatch.js';
-import { getCachedPrincipal, principalCacheTtlMs } from '../src/services/principalCache.js';
+import { getCachedPrincipal, principalCacheTtlMs, setCachedPrincipal, principalCacheGeneration } from '../src/services/principalCache.js';
 
 // Change streams need a replica set (Atlas always is one). Writes made through `outside`
 // (its own client, no Mongoose hooks) stand in for another backend instance or the console.
@@ -66,6 +66,16 @@ describe('account cache follows changes from other instances', () => {
     expect(principalCacheTtlMs()).toBe(15000);
     stopWatch = watchPrincipalChanges({ retryMs: 200 });
     expect(await waitFor(() => principalCacheTtlMs() === 90000)).toBe(true);
+  });
+
+  test('a stalled stream (no heartbeat for 5 s) drops back to 15 s even if it never reported an error', async () => {
+    const now = Date.now();
+    expect(principalCacheTtlMs(now)).toBe(90000);
+    expect(principalCacheTtlMs(now + 6000)).toBe(15000); // no resume-token advance for 6 s
+    // An entry cached while live is not trusted past 15 s once the heartbeat is stale.
+    setCachedPrincipal('stall-test', principalCacheGeneration(), { _id: 'stall-test' }, null, now);
+    expect(getCachedPrincipal('stall-test', now + 3000)).not.toBeNull(); // live, fresh beat
+    expect(getCachedPrincipal('stall-test', now + 20000)).toBeNull(); // beat stale → 15 s limit
   });
 
   test('deactivation made outside this instance is enforced on the next request', async () => {
