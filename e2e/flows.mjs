@@ -107,7 +107,7 @@ await step('Attendance history page lists today', async () => {
 }, asha);
 await step('HR sees today in Attendance Records', async () => {
   await hr.goto(BASE + '/admin/attendance');
-  await hr.getByText('Asha Tester').first().waitFor({ timeout: 10000 });
+  await hr.getByRole('cell', { name: /Asha Tester/ }).first().waitFor({ timeout: 10000 });
 }, hr);
 
 // ---------- Leave ----------
@@ -184,6 +184,7 @@ await step('Anonymous download is refused (401)', async () => {
 // ---------- Payslips ----------
 await step('HR uploads a payslip for the employee', async () => {
   await hr.goto(BASE + '/admin/payslips');
+  await hr.getByRole('tab', { name: 'Upload PDF' }).click(); // the page opens on Monthly payroll
   const selects = hr.locator('form select, select');
   await hr.waitForFunction(() => [...document.querySelectorAll('select option')].some((o) => /Asha/.test(o.textContent)), null, { timeout: 15000 });
   const { sel: emp, opts } = await selectWith(hr, (o) => /Asha/.test(o.t));

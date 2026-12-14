@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node flows.mjs",
     "test:cache": "node cache-session.mjs",
-    "backend:local": "node local-backend.mjs"
+    "backend:local": "node local-backend.mjs",
+    "test:payroll": "node payroll-attendance.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.56.1"

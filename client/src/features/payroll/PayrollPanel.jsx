@@ -263,7 +263,7 @@ function DraftEditor({ row, onClose, onSaved }) {
         </Select>
         <Input label="Payment date" type="date" value={paymentDate} onChange={(ev) => setPaymentDate(ev.target.value)} />
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 gap-5">
         <LinesEditor title="Earnings" lines={earnings} onChange={setEarnings} />
         <LinesEditor title="Deductions" lines={deductions} onChange={setDeductions} />
       </div>
