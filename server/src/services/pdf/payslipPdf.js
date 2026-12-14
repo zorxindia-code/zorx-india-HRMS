@@ -1,15 +1,20 @@
-// Professional single-page A4 salary payslip, digitally generated (selectable text,
-// ~10 KB logo, deflated content). Values come only from the published payroll entry.
+// Professional single-page A4 salary payslip, digitally generated: selectable text,
+// ZORX logo (~10 KB JPEG), brand colours, deflated content (~15 KB). Drawn from a
+// "view" built from the APPROVED payroll entry only (payslipView) — never recalculated.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PdfPage, textWidth } from './simplePdf.js';
 
 const LOGO = fs.readFileSync(fileURLToPath(new URL('../../../assets/zorx-logo-payslip.jpg', import.meta.url)));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const BRAND = '#0f172a';
-const MUTED = '#64748b';
-const RULE = '#e2e8f0';
-const ACCENT = '#1e3a8a';
+// ZORX brand (client/tailwind.config.js): black, sea white, blueberry and its dark shades.
+const INK = '#0b0f19';
+const MUTED = '#5b6475';
+const RULE = '#d5dde8';
+const SEA = '#e9eef4';
+const BLUEBERRY = '#4881ff';
+const DEEP = '#1b3b8a';
+const LIGHT_ON_DEEP = '#c3d5ff';
 
 /** 2500000 paise → "Rs. 25,000.00" (Indian digit grouping). */
 export function rupees(paise) {
@@ -25,14 +30,23 @@ export const periodLabel = (period) => {
   const [y, m] = period.split('-').map(Number);
   return `${MONTHS[m - 1]} ${y}`;
 };
-const date = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '-');
-const days = (n) => (n === null || n === undefined ? '-' : Number.isInteger(n) ? String(n) : n.toFixed(1));
+const dateTimeIST = (d) =>
+  d ? `${new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}, ${new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} IST` : '-';
+const dateIST = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '-');
+const num = (n) => (n === null || n === undefined || n === '' ? '-' : Number.isInteger(Number(n)) ? String(Number(n)) : String(Math.round(Number(n) * 100) / 100));
 const hours = (min) => {
   const m = Math.max(0, Math.round(min || 0));
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
 
-/** Fits `text` into `maxWidth` by trimming with "..." (never overflows the page). */
+/** Draws `text` at `size`, shrinking it (down to 7 pt) before trimming with "..." — never overflows. */
+function fitted(pg, text, x, y, maxWidth, size, opts) {
+  let s = size;
+  while (s > 7 && textWidth(String(text ?? ''), s, opts.bold) > maxWidth) s -= 0.25;
+  pg.text(fit(text, maxWidth, s, opts.bold), x, y + (size - s) * 0.6, { ...opts, size: s });
+}
+
+/** Trims `text` with "..." to fit `maxWidth` (never overflows a box). */
 function fit(text, maxWidth, size, bold) {
   let t = String(text ?? '');
   if (textWidth(t, size, bold) <= maxWidth) return t;
@@ -41,142 +55,232 @@ function fit(text, maxWidth, size, bold) {
 }
 
 /**
- * @param entry   published payroll entry (plain object)
- * @param opts    { companyName, companyAddress, publisherName }
- * @returns Buffer (application/pdf)
+ * The payslip content from an approved entry (plain object with employeeSnapshot,
+ * reference, publishedAt, publishedByName, preparedByName). EXCEL entries print the
+ * sheet's own figures; MANUAL entries print their earnings/deduction lines.
  */
-export function renderPayslipPdf(entry, { companyName = 'ZORX INDIA', companyAddress = '', publisherName = '' } = {}) {
-  const pg = new PdfPage();
-  const L = 42;
-  const R = pg.width - 42;
-  const W = R - L;
-  let top = 36;
-
-  // Header: logo, company, title, month and reference.
-  const logoH = pg.jpeg(LOGO, L, top, 118);
-  pg.text('SALARY PAYSLIP', R, top + 2, { size: 17, bold: true, color: BRAND, align: 'right' });
-  pg.text(periodLabel(entry.period), R, top + 24, { size: 11, bold: true, color: ACCENT, align: 'right' });
-  pg.text(`Ref: ${entry.reference}`, R, top + 40, { size: 8.5, color: MUTED, align: 'right' });
-  top += Math.max(logoH, 52) + 6;
-  pg.text(companyName, L, top, { size: 10, bold: true, color: BRAND });
-  if (companyAddress) pg.text(fit(companyAddress, W, 8.5, false), L, top + 13, { size: 8.5, color: MUTED });
-  top += companyAddress ? 30 : 18;
-  pg.rect(L, top, W, 2.2, { fill: ACCENT });
-  top += 14;
-
-  // Employee details (two columns).
+export function payslipView(entry, { companyName = 'ZORX INDIA', npLabel = 'NP' } = {}) {
   const e = entry.employeeSnapshot || {};
-  const pairs = [
-    ['Employee name', e.name || '-'],
-    ['Employee code', e.code || '-'],
-    ['Department', e.department || '-'],
-    ['Designation', e.designation || '-'],
-    ['Date of joining', date(e.joiningDate)],
-    ['Pay period', periodLabel(entry.period)],
-  ];
-  const colW = W / 2;
-  pairs.forEach(([k, v], i) => {
-    const x = L + (i % 2) * colW;
-    const y = top + Math.floor(i / 2) * 17;
-    pg.text(k, x, y, { size: 8.5, color: MUTED });
-    pg.text(fit(v, colW - 110, 9.5, true), x + 100, y, { size: 9.5, bold: true, color: BRAND });
-  });
-  top += Math.ceil(pairs.length / 2) * 17 + 8;
-
-  // Attendance summary strip.
+  const base = {
+    companyName,
+    reference: entry.reference,
+    period: periodLabel(entry.period),
+    revisionNote: entry.revision > 1 ? `Revision ${entry.revision}: replaces the payslip issued earlier for ${periodLabel(entry.period)}.` : '',
+    employee: [
+      ['Employee name', e.name || '-'],
+      ['Employee code', e.code || '-'],
+      ['Department', e.department || '-'],
+      ['Designation', e.designation || '-'],
+    ],
+    approval: {
+      preparedBy: entry.preparedByName || entry.publishedByName || '-',
+      publishedBy: entry.publishedByName || '-',
+      approvedAt: entry.publishedAt,
+    },
+    notes: entry.notes || '',
+  };
+  if (entry.source === 'EXCEL' && entry.excel) {
+    const x = entry.excel;
+    const b = entry.bank || {};
+    return {
+      ...base,
+      attendance: [
+        ['Working days', num(x.workingDays)],
+        ['Leave', num(x.leave)],
+        [npLabel, x.np === '' || x.np === undefined || x.np === null ? '-' : String(x.np)],
+        ['Overtime hours', num(x.otHours)],
+      ],
+      reference_rows: [['Basic salary (reference)', x.basicPaise]],
+      earnings: [
+        ['Gross salary', x.grossPaise],
+        ['Overtime allowance', x.otAllowancePaise || 0],
+      ],
+      earningsTotal: ['Total earnings', (x.grossPaise || 0) + (x.otAllowancePaise || 0)],
+      deductions: [
+        ['Punching fine', x.punchingFinePaise || 0],
+        ['Other fine', x.otherFinePaise || 0],
+      ],
+      deductionsTotal: ['Total deductions', x.totalDeductionPaise],
+      net: x.netPaise,
+      netCaption: 'Total earnings - Total deductions',
+      bank: [
+        ['Bank name', b.name || '-'],
+        ['Account no.', b.accountMasked || '-'],
+        ['IFSC', b.ifsc || '-'],
+        ['Branch', b.branch || '-'],
+      ],
+    };
+  }
   const a = entry.attendance || {};
-  const stats = [
-    ['Working days', days(a.workingDays)],
-    ['Payable days', days(entry.payableDays)],
-    ['Present', days(a.presentDays)],
-    ['Approved leave', days(a.leaveDays)],
-    ['Absent', days(a.absentDays)],
-    ['Half days', days(a.halfDays)],
-    ['LOP days', days(a.lopDays)],
-    ['Overtime', hours(a.overtimeMinutes)],
-  ];
-  const cellW = W / 4;
-  const stripH = 2 * 30 + 6;
-  pg.rect(L, top, W, stripH, { fill: '#f8fafc', stroke: RULE });
-  stats.forEach(([k, v], i) => {
-    const x = L + (i % 4) * cellW + 10;
-    const y = top + 7 + Math.floor(i / 4) * 30;
-    pg.text(k.toUpperCase(), x, y, { size: 6.8, bold: true, color: MUTED });
-    pg.text(v, x, y + 11, { size: 10.5, bold: true, color: BRAND });
-  });
-  top += stripH + 16;
+  return {
+    ...base,
+    attendance: [
+      ['Working days', num(a.workingDays)],
+      ['Payable days', num(entry.payableDays)],
+      ['Leave', num(a.leaveDays)],
+      ['Overtime', hours(a.overtimeMinutes)],
+    ],
+    reference_rows: [],
+    earnings: (entry.earnings || []).map((l) => [l.label, l.amountPaise]),
+    earningsTotal: ['Total earnings', entry.grossPaise],
+    deductions: (entry.deductions || []).map((l) => [l.label, l.amountPaise]),
+    deductionsTotal: ['Total deductions', entry.deductionsPaise],
+    net: entry.netPaise,
+    netCaption: 'Total earnings - Total deductions',
+    bank: null,
+    paymentLine: entry.paymentStatus === 'PAID' ? `Paid${entry.paymentDate ? ` on ${dateIST(entry.paymentDate)}` : ''}` : '',
+  };
+}
 
-  // Earnings | Deductions tables side by side.
-  const tableW = (W - 16) / 2;
+/** Renders a view to a PDF Buffer. Throws if anything would not fit on one A4 page. */
+export function renderPayslipView(v) {
+  const pg = new PdfPage();
+  const L = 40;
+  const R = pg.width - 40;
+  const W = R - L;
+  let top = 34;
+
+  // HEADER
+  const logoH = pg.jpeg(LOGO, L, top, 112);
+  pg.text('SALARY PAYSLIP', R, top + 1, { size: 18, bold: true, color: INK, align: 'right' });
+  pg.text(v.period, R, top + 24, { size: 11.5, bold: true, color: BLUEBERRY, align: 'right' });
+  pg.text(`Ref. ${v.reference}`, R, top + 41, { size: 8.5, color: MUTED, align: 'right' });
+  top += Math.max(logoH, 52) + 4;
+  pg.text(v.companyName, L, top, { size: 10, bold: true, color: INK });
+  top += 16;
+  pg.rect(L, top, W, 2.4, { fill: BLUEBERRY });
+  top += 12;
+
+  // EMPLOYEE INFORMATION
+  const section = (title) => {
+    pg.text(title, L, top, { size: 7.6, bold: true, color: DEEP });
+    top += 12;
+  };
+  section('EMPLOYEE INFORMATION');
+  const colW = W / 2;
+  // Name on its own full-width line; then code | department; designation full width.
+  const [name, code, dept, desig] = v.employee;
+  const cells = [
+    [name, L + 10, top + 7, W - 112],
+    [code, L + 10, top + 23, colW - 112],
+    [dept, L + 10 + colW, top + 23, colW - 112],
+    [desig, L + 10, top + 39, W - 112],
+  ];
+  pg.rect(L, top, W, 56, { stroke: RULE });
+  for (const [[k, val], x, y, w] of cells) {
+    pg.text(k, x, y, { size: 8.3, color: MUTED });
+    fitted(pg, val, x + 92, y, w, 9.5, { bold: true, color: INK });
+  }
+  top += 56 + 12;
+
+  // ATTENDANCE SUMMARY
+  section('ATTENDANCE SUMMARY');
+  const cellW = W / v.attendance.length;
+  pg.rect(L, top, W, 36, { fill: SEA });
+  v.attendance.forEach(([k, val], i) => {
+    const x = L + i * cellW + 10;
+    pg.text(fit(k.toUpperCase(), cellW - 14, 6.9, true), x, top + 7, { size: 6.9, bold: true, color: MUTED });
+    pg.text(fit(val, cellW - 14, 11, true), x, top + 18, { size: 11, bold: true, color: INK });
+    if (i) pg.line(L + i * cellW, top + 6, L + i * cellW, top + 30, { color: '#cfd8e6', width: 0.6 });
+  });
+  top += 36 + 14;
+
+  // SALARY BREAKDOWN
+  section('SALARY BREAKDOWN');
+  const gap = 14;
+  const tableW = (W - gap) / 2;
   const rowH = 17;
-  const earnings = entry.earnings || [];
-  const deductions = entry.deductions || [];
-  const rows = Math.max(earnings.length, deductions.length, 1);
-  const drawTable = (x, title, lines, totalLabel, totalPaise) => {
-    pg.rect(x, top, tableW, 20, { fill: '#eef2ff' });
-    pg.text(title, x + 8, top + 6, { size: 9, bold: true, color: ACCENT });
-    pg.text('AMOUNT', x + tableW - 8, top + 6.5, { size: 7.5, bold: true, color: ACCENT, align: 'right' });
-    let y = top + 20;
+  const earnRows = [...v.earnings];
+  const rows = Math.max(earnRows.length + v.reference_rows.length, v.deductions.length, 1);
+  const table = (x, title, lines, refs, total) => {
+    pg.rect(x, top, tableW, 19, { fill: DEEP });
+    pg.text(title, x + 9, top + 5.5, { size: 8.6, bold: true, color: '#ffffff' });
+    pg.text('AMOUNT', x + tableW - 9, top + 6, { size: 7.2, bold: true, color: LIGHT_ON_DEEP, align: 'right' });
+    let y = top + 19;
+    const all = [...refs.map((r) => ({ r, ref: true })), ...lines.map((r) => ({ r, ref: false }))];
     for (let i = 0; i < rows; i += 1) {
-      const l = lines[i];
-      if (l) {
-        pg.text(fit(l.label, tableW - 110, 9, false), x + 8, y + 5, { size: 9, color: BRAND });
-        pg.text(rupees(l.amountPaise), x + tableW - 8, y + 5, { size: 9, color: BRAND, align: 'right' });
+      const item = all[i];
+      if (item) {
+        const [label, paise] = item.r;
+        pg.text(fit(label, tableW - 118, 9, false), x + 9, y + 4.5, { size: 9, color: item.ref ? MUTED : INK });
+        pg.text(rupees(paise), x + tableW - 9, y + 4.5, { size: 9, color: item.ref ? MUTED : INK, align: 'right' });
       } else if (i === 0) {
-        pg.text('None', x + 8, y + 5, { size: 9, color: MUTED });
+        pg.text('None', x + 9, y + 4.5, { size: 9, color: MUTED });
       }
       y += rowH;
       pg.line(x, y, x + tableW, y, { color: RULE, width: 0.5 });
     }
-    pg.rect(x, y, tableW, 20, { fill: '#f1f5f9' });
-    pg.text(totalLabel, x + 8, y + 6, { size: 9, bold: true, color: BRAND });
-    pg.text(rupees(totalPaise), x + tableW - 8, y + 6, { size: 9, bold: true, color: BRAND, align: 'right' });
-    pg.rect(x, top, tableW, 20 + rows * rowH + 20, { stroke: RULE });
+    pg.rect(x, y, tableW, 20, { fill: SEA });
+    pg.text(total[0], x + 9, y + 6, { size: 9, bold: true, color: INK });
+    pg.text(rupees(total[1]), x + tableW - 9, y + 6, { size: 9, bold: true, color: INK, align: 'right' });
+    pg.rect(x, top, tableW, 19 + rows * rowH + 20, { stroke: RULE });
   };
-  drawTable(L, 'EARNINGS', earnings, 'Gross earnings', entry.grossPaise);
-  drawTable(L + tableW + 16, 'DEDUCTIONS', deductions, 'Total deductions', entry.deductionsPaise);
-  top += 20 + rows * rowH + 20 + 18;
+  table(L, 'EARNINGS', earnRows, v.reference_rows, v.earningsTotal);
+  table(L + tableW + gap, 'DEDUCTIONS', v.deductions, [], v.deductionsTotal);
+  top += 19 + rows * rowH + 20 + 12;
+  if (v.reference_rows.length) {
+    pg.text('Basic salary is a reference figure and is not added to the totals.', L, top, { size: 7.6, color: MUTED });
+    top += 12;
+  }
 
-  // Net salary, prominent.
-  pg.rect(L, top, W, 44, { fill: ACCENT });
-  pg.text('NET SALARY', L + 14, top + 10, { size: 9, bold: true, color: '#c7d2fe' });
-  pg.text('Gross earnings - Total deductions', L + 14, top + 25, { size: 8, color: '#c7d2fe' });
-  pg.text(rupees(entry.netPaise), R - 14, top + 13, { size: 18, bold: true, color: '#ffffff', align: 'right' });
-  top += 44 + 16;
+  // NET SALARY
+  pg.rect(L, top, W, 46, { fill: DEEP });
+  pg.rect(L, top, 5, 46, { fill: BLUEBERRY });
+  pg.text('NET SALARY', L + 16, top + 10, { size: 9.5, bold: true, color: LIGHT_ON_DEEP });
+  pg.text(v.netCaption, L + 16, top + 26, { size: 8, color: LIGHT_ON_DEEP });
+  pg.text(rupees(v.net), R - 14, top + 13, { size: 19, bold: true, color: '#ffffff', align: 'right' });
+  top += 46 + 14;
 
-  // Payment and publication.
-  const info = [
-    ['Payment status', entry.paymentStatus === 'PAID' ? 'Paid' : 'Pending'],
-    ['Payment date', date(entry.paymentDate)],
-    ['Issued on', date(entry.publishedAt)],
-    ['Authorized by', publisherName || '-'],
+  // BANK INFORMATION + APPROVAL (side by side)
+  const boxH = 78;
+  const leftW = v.bank ? tableW : 0;
+  if (v.bank) {
+    pg.text('BANK INFORMATION', L, top, { size: 7.6, bold: true, color: DEEP });
+    pg.rect(L, top + 12, leftW, boxH - 12, { stroke: RULE });
+    v.bank.forEach(([k, val], i) => {
+      const y = top + 19 + i * 14;
+      pg.text(k, L + 9, y, { size: 8.2, color: MUTED });
+      fitted(pg, val, L + 80, y, leftW - 88, 8.8, { bold: true, color: INK });
+    });
+  }
+  const ax = v.bank ? L + tableW + gap : L;
+  const aw = v.bank ? tableW : W;
+  pg.text('APPROVAL', ax, top, { size: 7.6, bold: true, color: DEEP });
+  pg.rect(ax, top + 12, aw, boxH - 12, { fill: '#f6f9ff', stroke: RULE });
+  const ap = [
+    ['Prepared by (HR)', v.approval.preparedBy],
+    ['Published by', v.approval.publishedBy],
+    ['Approved on', dateTimeIST(v.approval.approvedAt)],
   ];
-  info.forEach(([k, v], i) => {
-    const x = L + (i % 2) * colW;
-    const y = top + Math.floor(i / 2) * 16;
-    pg.text(k, x, y, { size: 8.5, color: MUTED });
-    pg.text(fit(v, colW - 110, 9, true), x + 100, y, { size: 9, bold: true, color: BRAND });
+  ap.forEach(([k, val], i) => {
+    const y = top + 19 + i * 14;
+    pg.text(k, ax + 9, y, { size: 8.2, color: MUTED });
+    fitted(pg, val, ax + 96, y, aw - 104, 8.8, { bold: true, color: INK });
   });
-  top += 2 * 16 + 4;
-  if (entry.revision > 1) {
-    pg.text(`Revision ${entry.revision}: this payslip replaces the one issued earlier for ${periodLabel(entry.period)}.`, L, top, { size: 8, color: MUTED });
-    top += 14;
-  }
-  if (entry.notes) {
-    pg.text(fit(`Note: ${entry.notes}`, W, 8.5, false), L, top, { size: 8.5, color: MUTED });
-    top += 14;
+  pg.text(fit('Approved electronically in ZORX HRMS (not a digital signature).', aw - 18, 6.8, false), ax + 9, top + 19 + 3 * 14, { size: 6.8, color: MUTED });
+  top += boxH + 10;
+
+  for (const line of [v.paymentLine, v.revisionNote, v.notes && `Note: ${v.notes}`].filter(Boolean)) {
+    pg.text(fit(line, W, 8.2, false), L, top, { size: 8.2, color: MUTED });
+    top += 12;
   }
 
-  // Footer pinned to the bottom of the page.
-  const footTop = pg.height - 58;
-  if (top > footTop - 6) throw new Error('Payslip content does not fit on one page');
+  // FOOTER (pinned)
+  const footTop = pg.height - 54;
+  if (top > footTop - 4) throw new Error('Payslip content does not fit on one page');
   pg.line(L, footTop, R, footTop, { color: RULE });
-  pg.text('PRIVATE AND CONFIDENTIAL', L, footTop + 9, { size: 8, bold: true, color: BRAND });
-  pg.text('This is a system-generated payslip and does not require a signature.', L, footTop + 21, { size: 7.5, color: MUTED });
-  pg.text(`${companyName} | ${entry.reference}`, R, footTop + 9, { size: 7.5, color: MUTED, align: 'right' });
+  pg.text('PRIVATE & CONFIDENTIAL', L, footTop + 9, { size: 8, bold: true, color: INK });
+  pg.text('This is a computer-generated payslip.', L, footTop + 21, { size: 7.5, color: MUTED });
+  pg.text(`${v.companyName}  |  ${v.reference}`, R, footTop + 9, { size: 7.5, color: MUTED, align: 'right' });
+  pg.text(`Issued ${dateTimeIST(v.approval.approvedAt)}`, R, footTop + 21, { size: 7.5, color: MUTED, align: 'right' });
 
-  return pg.toBuffer({ title: `Payslip ${periodLabel(entry.period)} - ${e.name || ''}`, author: companyName });
+  return pg.toBuffer({ title: `Payslip ${v.period} - ${v.employee[0][1]}`, author: v.companyName });
 }
 
-/** Largest row count that still fits (used to cap earnings/deductions lines). */
-export const MAX_PAYSLIP_LINES = 12;
+/** Backwards-compatible entry point: entry → PDF. */
+export function renderPayslipPdf(entry, { companyName = 'ZORX INDIA', publisherName = '', npLabel = 'NP' } = {}) {
+  const view = payslipView({ ...entry, publishedByName: entry.publishedByName || publisherName }, { companyName, npLabel });
+  return renderPayslipView(view);
+}
+
+export const MAX_PAYSLIP_LINES = 10;

@@ -158,7 +158,11 @@ describe('payroll: publishing', () => {
     expect(published).toMatchObject({ status: 'PUBLISHED', reference: `ZX-202611-E-Asha-R1` });
     // Published entries cannot be edited or re-published.
     expect((await api(hr.token).update(published._id, SALARY)).status).toBe(409);
-    expect((await api(hr.token).publish([String(published._id)])).body.data[0].ok).toBe(false);
+    // Retry-safe: publishing again reports "already published" and does nothing twice.
+    const again = await api(hr.token).publish([String(published._id)]);
+    expect(again.body.data[0]).toMatchObject({ ok: true, alreadyPublished: true });
+    expect(await mongoose.connection.db.collection('documents.files').countDocuments({})).toBe(2); // asha + ravi
+    expect(await Notification.countDocuments({ userId: asha.user._id, type: 'PAYSLIP_PUBLISHED' })).toBe(1);
   });
 
   test('a correction is an audited revision: one payslip record, new file, history kept, snapshot frozen', async () => {

@@ -7,7 +7,9 @@ import mongoose from 'mongoose';
 const lineSchema = new mongoose.Schema(
   {
     label: { type: String, required: true, trim: true, maxlength: 60 },
-    amountPaise: { type: Number, required: true, min: 0, max: 1e11 },
+    // ≥ 0 is enforced for HR-entered lines by the request validator; imported Excel values
+    // are stored exactly as written (a negative fine is flagged for HR, not refused here).
+    amountPaise: { type: Number, required: true, min: -1e11, max: 1e11 },
   },
   { _id: false }
 );
@@ -40,6 +42,7 @@ const revisionSchema = new mongoose.Schema(
     netPaise: Number,
     grossPaise: Number,
     reference: String,
+    previousFileId: String, // the file the employee saw before (e.g. an uploaded PDF), kept for audit
     // The PDF that revision published (kept in GridFS for audit; never shown to employees).
     fileId: String,
     reason: String,
@@ -47,11 +50,45 @@ const revisionSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const issueSchema = new mongoose.Schema({ level: { type: String, enum: ['error', 'warning'] }, field: String, message: String }, { _id: false });
+
+// Values exactly as approved in HR's Excel sheet (source EXCEL). Money in paise.
+const excelSchema = new mongoose.Schema(
+  {
+    rowNumber: Number,
+    sheetName: String, // NAME as written in the sheet
+    basicPaise: Number, // reference only: never added to the totals
+    workingDays: Number,
+    leave: Number,
+    np: String, // kept as written until HR confirms what NP means
+    grossPaise: Number,
+    otHours: Number,
+    otAllowancePaise: Number,
+    punchingFinePaise: Number,
+    otherFinePaise: Number,
+    totalDeductionPaise: Number,
+    netPaise: Number,
+  },
+  { _id: false }
+);
+
+// Bank details for the payslip. The full account number is never stored.
+const bankSchema = new mongoose.Schema({ name: String, accountMasked: String, accountLast4: String, ifsc: String, branch: String }, { _id: false });
+
 const payrollEntrySchema = new mongoose.Schema(
   {
     employeeId: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
     period: { type: String, required: true, match: /^\d{4}-(0[1-9]|1[0-2])$/ },
-    status: { type: String, enum: ['DRAFT', 'PUBLISHED'], default: 'DRAFT' },
+    // PUBLISHING: claimed by a publish request (released on failure; reclaimable after 5 min).
+    status: { type: String, enum: ['DRAFT', 'PUBLISHING', 'PUBLISHED'], default: 'DRAFT' },
+    publishingAt: { type: Date, default: null },
+    lastPublishError: { type: String, default: '' },
+    source: { type: String, enum: ['MANUAL', 'EXCEL'], default: 'MANUAL' },
+    importId: { type: mongoose.Schema.Types.ObjectId, ref: 'PayrollImport', default: null },
+    excel: { type: excelSchema, default: undefined },
+    bank: { type: bankSchema, default: undefined },
+    issues: { type: [issueSchema], default: [] }, // validation of the current values; errors block publishing
+    preparedByName: { type: String, default: '' },
     revision: { type: Number, default: 1 },
     reference: { type: String, default: '' },
 

@@ -4,6 +4,8 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import * as payroll from '../services/payrollService.js';
+import { PayrollImport } from '../models/PayrollImport.js';
+import { payrollTemplate } from '../services/payrollImportService.js';
 
 const toPaise = (lines) => lines?.map((l) => ({ label: l.label, amountPaise: Math.round(l.amount * 100) }));
 
@@ -56,4 +58,33 @@ export const publish = asyncHandler(async (req, res) => {
 export const revise = asyncHandler(async (req, res) => {
   if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
   sendSuccess(res, { message: 'Revision started. The employee keeps the current payslip until you publish the correction.', data: await payroll.startRevision(req.params.id, req.body.reason, req.user) });
+});
+
+/** GET /payroll/template — the Excel template in HR's existing column order. */
+export const template = asyncHandler(async (req, res) => {
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="ZORX-payroll-template.xlsx"');
+  res.send(payrollTemplate());
+});
+
+const importView = (imp) => ({ ...(imp.toObject?.() ?? imp), summary: payroll.importSummary(imp) });
+
+/** POST /payroll/imports (multipart: file, period) — parse, validate, match, draft. */
+export const importExcel = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Choose the payroll Excel (.xlsx) file.');
+  if (req.file.buffer.subarray(0, 4).toString('latin1') !== 'PK\x03\x04') throw ApiError.badRequest('This is not an .xlsx file. Save it as "Excel Workbook (.xlsx)" and try again.');
+  const imp = await payroll.importPayroll(req.file.buffer, req.file.originalname, req.body.period, req.user);
+  sendSuccess(res, { statusCode: 201, message: 'Payroll imported. Review the drafts before publishing.', data: importView(imp) });
+});
+
+export const listImports = asyncHandler(async (req, res) => {
+  const { period } = req.query;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period || '')) throw ApiError.badRequest('Please choose a valid month (YYYY-MM).');
+  const imports = await PayrollImport.find({ period }).sort({ createdAt: -1 }).limit(5);
+  sendSuccess(res, { data: imports.map(importView) });
+});
+
+export const matchRow = asyncHandler(async (req, res) => {
+  if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Import not found.');
+  sendSuccess(res, { message: 'Row matched and draft prepared.', data: importView(await payroll.resolveImportRow(req.params.id, req.params.rowNumber, req.body.employeeId, req.user)) });
 });

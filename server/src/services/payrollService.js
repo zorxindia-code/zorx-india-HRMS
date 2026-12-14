@@ -12,7 +12,9 @@ import { ProfileDocument } from '../models/ProfileDocument.js';
 import { User } from '../models/User.js';
 import { buildAttendanceCalendar } from './attendanceCalendarService.js';
 import { monthRange } from './salaryReportService.js';
-import { storeDocumentFile } from './fileStorageService.js';
+import { storeDocumentFile, deleteStoredDocument } from './fileStorageService.js';
+import { parsePayrollWorkbook, matchEmployees, markDuplicates, validateValues, maskAccount } from './payrollImportService.js';
+import { PayrollImport } from '../models/PayrollImport.js';
 import { renderPayslipPdf, periodLabel } from './pdf/payslipPdf.js';
 import { recordAudit } from './auditService.js';
 import { notify } from './notificationService.js';
@@ -92,21 +94,68 @@ export async function prepareDrafts(period, employeeIds, actor) {
   return created.length;
 }
 
-/** Saves amounts/details on a DRAFT. Totals are always recomputed here. */
+const EXCEL_MONEY = ['basic', 'gross', 'otAllowance', 'punchingFine', 'otherFine', 'totalDeduction', 'net'];
+
+/** Totals of an EXCEL entry: the sheet's own values (never recalculated). */
+function applyExcel(entry, values) {
+  entry.excel = { ...(entry.excel?.toObject?.() ?? entry.excel ?? {}), ...values };
+  const x = entry.excel?.toObject?.() ?? entry.excel; // plain values, not the Mongoose subdocument
+  entry.earnings = [
+    { label: 'Gross salary', amountPaise: x.grossPaise ?? 0 },
+    { label: 'Overtime allowance', amountPaise: x.otAllowancePaise ?? 0 },
+  ];
+  entry.deductions = [
+    { label: 'Punching fine', amountPaise: x.punchingFinePaise ?? 0 },
+    { label: 'Other fine', amountPaise: x.otherFinePaise ?? 0 },
+  ];
+  entry.grossPaise = (x.grossPaise ?? 0) + (x.otAllowancePaise ?? 0);
+  entry.deductionsPaise = x.totalDeductionPaise ?? 0;
+  entry.netPaise = x.netPaise ?? 0; // as approved in the sheet
+  entry.issues = validateValues({ ...x, bank: entry.bank?.toObject?.() ?? entry.bank });
+}
+
+/** Saves amounts/details on a DRAFT. MANUAL: totals recomputed from the lines. EXCEL: values revalidated, never corrected. */
 export async function updateDraft(id, body, actor) {
   const entry = await PayrollEntry.findById(id);
   if (!entry) throw ApiError.notFound('Payroll entry not found.');
   if (entry.status !== 'DRAFT') throw ApiError.conflict('This payslip is published. Start a revision to correct it.');
-  const fields = ['earnings', 'deductions', 'payableDays', 'paymentStatus', 'notes'];
-  for (const f of fields) if (body[f] !== undefined) entry[f] = body[f];
+  if (body.notes !== undefined) entry.notes = body.notes;
+  if (body.paymentStatus !== undefined) entry.paymentStatus = body.paymentStatus;
   if (body.paymentDate !== undefined) entry.paymentDate = body.paymentDate ? new Date(`${body.paymentDate}T00:00:00+05:30`) : null;
-  entry.grossPaise = sum(entry.earnings);
-  entry.deductionsPaise = sum(entry.deductions);
-  entry.netPaise = entry.grossPaise - entry.deductionsPaise;
-  if (entry.netPaise < 0) throw ApiError.badRequest('Total deductions cannot exceed gross earnings.');
+  if (entry.source === 'EXCEL') {
+    const v = {};
+    for (const f of EXCEL_MONEY) if (body.excel?.[f] !== undefined) v[`${f}Paise`] = body.excel[f] === null ? null : Math.round(body.excel[f] * 100);
+    for (const f of ['workingDays', 'leave', 'otHours']) if (body.excel?.[f] !== undefined) v[f] = body.excel[f];
+    if (body.excel?.np !== undefined) v.np = String(body.excel.np);
+    if (body.bank) {
+      const b = { ...(entry.bank?.toObject?.() ?? entry.bank ?? {}) };
+      for (const f of ['name', 'ifsc', 'branch']) if (body.bank[f] !== undefined) b[f] = f === 'ifsc' ? body.bank[f].toUpperCase() : body.bank[f];
+      if (body.bank.account) {
+        const m = maskAccount(body.bank.account); // only the masked form is kept
+        b.accountMasked = m.masked;
+        b.accountLast4 = m.last4;
+      }
+      entry.bank = b;
+    }
+    const keptBankIssues = body.bank?.account ? [] : (entry.issues || []).filter((i) => i.field === 'bankAccount').map((i) => ({ level: i.level, field: i.field, message: i.message }));
+    applyExcel(entry, v);
+    entry.issues.push(...keptBankIssues);
+  } else {
+    for (const f of ['earnings', 'deductions', 'payableDays']) if (body[f] !== undefined) entry[f] = body[f];
+    entry.grossPaise = sum(entry.earnings);
+    entry.deductionsPaise = sum(entry.deductions);
+    entry.netPaise = entry.grossPaise - entry.deductionsPaise;
+    if (entry.netPaise < 0) throw ApiError.badRequest('Total deductions cannot exceed gross earnings.');
+  }
   entry.preparedBy = actor._id;
+  entry.preparedByName = await userDisplayName(actor._id);
   await entry.save();
   return entry;
+}
+
+async function userDisplayName(userId) {
+  const u = await User.findById(userId).select('email employeeId').populate('employeeId', 'firstName lastName').lean();
+  return employeeName(u?.employeeId) || u?.email || 'HR';
 }
 
 /** Re-reads the attendance figures for a DRAFT (published entries keep theirs). */
@@ -140,6 +189,11 @@ async function printable(entry, { publishedAt = new Date(), publisher = null } =
 }
 
 function assertReady(entry) {
+  if (entry.source === 'EXCEL') {
+    const errors = (entry.issues || []).filter((i) => i.level === 'error');
+    if (errors.length) throw ApiError.badRequest(`Fix ${errors.length} validation error(s) first: ${errors[0].message}`);
+    return;
+  }
   if (!entry.earnings?.length) throw ApiError.badRequest('Add at least one earning before publishing.');
   if (entry.payableDays === null || entry.payableDays === undefined) throw ApiError.badRequest('Enter the payable days before publishing.');
   if (entry.netPaise < 0) throw ApiError.badRequest('Total deductions cannot exceed gross earnings.');
@@ -151,50 +205,83 @@ export async function previewPdf(id, actor) {
   if (!entry) throw ApiError.notFound('Payroll entry not found.');
   if (entry.status !== 'DRAFT') throw ApiError.conflict('Open the published payslip instead.');
   const p = await printable(entry, { publishedAt: new Date(), publisher: actor.email });
-  return { buffer: renderPayslipPdf({ ...p.data, reference: `${p.data.reference} (PREVIEW)` }, { companyName: p.office.officeName || 'ZORX INDIA', publisherName: 'Preview - not issued' }), name: `${p.data.reference}-preview.pdf` };
+  const data = { ...p.data, reference: `${p.data.reference} (PREVIEW)`, publishedByName: 'Preview - not issued', preparedByName: entry.preparedByName || '-' };
+  return { buffer: renderPayslipPdf(data, { companyName: p.office.officeName || 'ZORX INDIA' }), name: `${p.data.reference}-preview.pdf` };
 }
 
+const CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
+
 /**
- * Publishes DRAFT entries: PDF → private GridFS → the employee's one payslip record for
- * the month (created, or its file replaced on a revision; earlier files stay in GridFS
- * for audit) → in-app notification. Each entry is independent: one failure never
- * publishes half of another.
+ * Publishes DRAFT entries, each independently, retry-safe:
+ *   1. claim the draft (DRAFT → PUBLISHING; a claim older than 5 min is reclaimable);
+ *   2. render the PDF from the approved values and store it in private GridFS;
+ *   3. point the employee's one PAYSLIP record for the month at it (previous file kept);
+ *   4. mark the entry PUBLISHED (+ revision history), then notify.
+ * Any failure undoes 2–3 and releases the claim, so a retry starts clean. An entry that is
+ * already PUBLISHED is reported as such (not published twice).
  */
 export async function publishEntries(ids, actor) {
-  const publisherUser = await User.findById(actor._id).select('email employeeId').populate('employeeId', 'firstName lastName').lean();
-  const publisherName = employeeName(publisherUser?.employeeId) || publisherUser?.email || 'HR';
+  const publisherName = await userDisplayName(actor._id);
   const results = [];
   for (const id of ids) {
+    let claimed = null;
+    let stored = null;
+    let doc = null;
+    let previous = null;
+    let createdDoc = false;
     try {
-      const entry = await PayrollEntry.findById(id);
-      if (!entry) throw ApiError.notFound('Payroll entry not found.');
-      if (entry.status !== 'DRAFT') throw ApiError.conflict('Already published.');
-      assertReady(entry);
+      const now = new Date();
+      claimed = await PayrollEntry.findOneAndUpdate(
+        { _id: id, $or: [{ status: 'DRAFT' }, { status: 'PUBLISHING', publishingAt: { $lt: new Date(now.getTime() - CLAIM_TIMEOUT_MS) } }] },
+        { $set: { status: 'PUBLISHING', publishingAt: now, lastPublishError: '' } },
+        { new: true }
+      );
+      if (!claimed) {
+        const current = await PayrollEntry.findById(id).select('status reference').lean();
+        if (!current) throw ApiError.notFound('Payroll entry not found.');
+        results.push(current.status === 'PUBLISHED' ? { id: String(id), ok: true, alreadyPublished: true, reference: current.reference } : { id: String(id), ok: false, message: 'Being published by another request. Try again in a moment.' });
+        continue;
+      }
+      assertReady(claimed);
       const publishedAt = new Date();
-      const p = await printable(entry, { publishedAt, publisher: publisherName });
-      const pdf = renderPayslipPdf(p.data, { companyName: p.office.officeName || 'ZORX INDIA', publisherName });
-      const stored = await storeDocumentFile({ buffer: pdf, mimetype: 'application/pdf', size: pdf.length, originalname: `${p.data.reference}.pdf` });
-      const key = { employeeId: entry.employeeId, documentType: DOCUMENT_TYPE.PAYSLIP, payslipPeriod: entry.period };
-      const fileFields = { uploadedBy: actor._id, originalFileName: `Payslip-${entry.period}.pdf`, ...stored, mimeType: 'application/pdf', sizeBytes: pdf.length, status: 'APPROVED' };
-      const doc = await ProfileDocument.findOneAndUpdate(key, { $set: fileFields, $setOnInsert: key }, { upsert: true, new: true });
+      const p = await printable(claimed, { publishedAt, publisher: publisherName });
+      const pdf = renderPayslipPdf({ ...p.data, publishedByName: publisherName, preparedByName: claimed.preparedByName || publisherName }, { companyName: p.office.officeName || 'ZORX INDIA' });
+      stored = await storeDocumentFile({ buffer: pdf, mimetype: 'application/pdf', size: pdf.length, originalname: `${p.data.reference}.pdf` });
 
-      // Only now (file stored and referenced) is the entry marked published.
+      const key = { employeeId: claimed.employeeId, documentType: DOCUMENT_TYPE.PAYSLIP, payslipPeriod: claimed.period };
+      previous = await ProfileDocument.findOne(key).lean();
+      const fileFields = { uploadedBy: actor._id, originalFileName: `Payslip-${claimed.period}.pdf`, ...stored, mimeType: 'application/pdf', sizeBytes: pdf.length, status: 'APPROVED' };
+      doc = await ProfileDocument.findOneAndUpdate(key, { $set: fileFields, $setOnInsert: key }, { upsert: true, new: true });
+      createdDoc = !previous;
+
       const updated = await PayrollEntry.findOneAndUpdate(
-        { _id: entry._id, status: 'DRAFT', revision: entry.revision },
+        { _id: claimed._id, status: 'PUBLISHING', publishingAt: claimed.publishingAt },
         {
-          $set: { status: 'PUBLISHED', reference: p.data.reference, employeeSnapshot: p.data.employeeSnapshot, publishedBy: actor._id, publishedByName: publisherName, publishedAt, payslipDocumentId: doc._id },
-          $push: { revisions: { revision: entry.revision, publishedAt, publishedBy: actor._id, publishedByName: publisherName, netPaise: entry.netPaise, grossPaise: entry.grossPaise, reference: p.data.reference, fileId: stored.storedFileName, reason: entry.revisionReason || '' } },
+          $set: { status: 'PUBLISHED', publishingAt: null, reference: p.data.reference, employeeSnapshot: p.data.employeeSnapshot, publishedBy: actor._id, publishedByName: publisherName, publishedAt, payslipDocumentId: doc._id },
+          $push: { revisions: { revision: claimed.revision, publishedAt, publishedBy: actor._id, publishedByName: publisherName, netPaise: claimed.netPaise, grossPaise: claimed.grossPaise, reference: p.data.reference, fileId: stored.storedFileName, previousFileId: previous?.storedFileName || null, reason: claimed.revisionReason || '' } },
         },
         { new: true }
       );
       if (!updated) throw ApiError.conflict('This entry changed while publishing. Please review it and try again.');
-      const employeeUser = await User.findOne({ employeeId: entry.employeeId }).select('_id').lean();
+      claimed = null; // published: nothing to undo below
+
+      const employeeUser = await User.findOne({ employeeId: updated.employeeId }).select('_id').lean();
       if (employeeUser) {
-        await notify({ userId: employeeUser._id, type: NOTIFICATION_TYPE.PAYSLIP_PUBLISHED, title: 'Payslip available', message: `Your payslip for ${periodLabel(entry.period)} is ready.`, link: '/payslips' });
+        await notify({ userId: employeeUser._id, type: NOTIFICATION_TYPE.PAYSLIP_PUBLISHED, title: 'Payslip available', message: `Your payslip for ${periodLabel(updated.period)} is ready.`, link: '/payslips' }).catch(() => {});
       }
-      await recordAudit({ actorId: actor._id, action: entry.revision > 1 ? 'PAYROLL_REVISION_PUBLISHED' : 'PAYROLL_PUBLISHED', targetType: 'PayrollEntry', targetId: entry._id, description: `Published payslip ${p.data.reference} (${p.data.employeeSnapshot.name})` });
-      results.push({ id: String(entry._id), ok: true, reference: p.data.reference });
+      await recordAudit({ actorId: actor._id, action: updated.revision > 1 ? 'PAYROLL_REVISION_PUBLISHED' : 'PAYROLL_PUBLISHED', targetType: 'PayrollEntry', targetId: updated._id, description: `Published payslip ${p.data.reference} (${p.data.employeeSnapshot.name})` });
+      results.push({ id: String(updated._id), ok: true, reference: p.data.reference });
     } catch (err) {
+      if (claimed) {
+        // Undo: the employee keeps seeing what they saw before; the claim is released.
+        if (doc && createdDoc) await ProfileDocument.deleteOne({ _id: doc._id, storedFileName: stored?.storedFileName }).catch(() => {});
+        else if (doc && previous) {
+          const { _id, createdAt, updatedAt, __v, ...restore } = previous;
+          await ProfileDocument.updateOne({ _id: doc._id, storedFileName: stored?.storedFileName }, { $set: restore }).catch(() => {});
+        }
+        if (stored) await deleteStoredDocument(stored);
+        await PayrollEntry.updateOne({ _id: claimed._id, status: 'PUBLISHING' }, { $set: { status: 'DRAFT', publishingAt: null, lastPublishError: String(err.message).slice(0, 200) } }).catch(() => {});
+      }
       results.push({ id: String(id), ok: false, message: err.message });
     }
   }
@@ -207,6 +294,139 @@ export async function startRevision(id, reason, actor) {
   if (!entry) throw ApiError.conflict('Only a published payslip can be revised.');
   await recordAudit({ actorId: actor._id, action: 'PAYROLL_REVISION_STARTED', targetType: 'PayrollEntry', targetId: entry._id, description: `Revision ${entry.revision} started for ${entry.period}: ${reason}` });
   return entry;
+}
+
+// ---------------------------------------------------------------------------
+// Excel import
+const IMPORT_EMPLOYEE_FIELDS = 'firstName lastName employeeCode status designation departmentId joiningDate workingEndTime overtimeCutoffTime';
+const rowValuesToExcel = (row) => {
+  const v = row.values;
+  return { rowNumber: row.rowNumber, sheetName: row.name, basicPaise: v.basicPaise, workingDays: v.workingDays, leave: v.leave, np: v.np, grossPaise: v.grossPaise, otHours: v.otHours, otAllowancePaise: v.otAllowancePaise, punchingFinePaise: v.punchingFinePaise, otherFinePaise: v.otherFinePaise, totalDeductionPaise: v.totalDeductionPaise, netPaise: v.netPaise };
+};
+
+/** Creates or replaces the DRAFT for a matched row (never touches a published entry). */
+async function draftFromRow(row, imp, employee, existing, preparedBy, preparedByName, extraIssues = []) {
+  const entry = existing || new PayrollEntry({ employeeId: employee._id, period: imp.period });
+  entry.source = 'EXCEL';
+  entry.importId = imp._id;
+  entry.bank = row.values.bank;
+  entry.payableDays = null;
+  applyExcel(entry, rowValuesToExcel(row));
+  const seen = new Set();
+  entry.issues = [...row.issues.filter((i) => !['duplicate', 'employeeCode'].includes(i.field) || i.level === 'warning'), ...extraIssues].filter((i) => !seen.has(i.message) && seen.add(i.message));
+  entry.attendance = await attendanceSnapshot(employee, imp.period); // reference for HR; the sheet's figures are printed
+  entry.preparedBy = preparedBy;
+  entry.preparedByName = preparedByName;
+  await entry.save();
+  return entry;
+}
+
+const summarize = (imp) => {
+  const rows = imp.rows || [];
+  const count = (f) => rows.filter(f).length;
+  return {
+    rows: rows.length,
+    drafted: count((r) => r.entryId),
+    unmatched: count((r) => r.matchStatus === 'UNMATCHED'),
+    ambiguous: count((r) => r.matchStatus === 'AMBIGUOUS'),
+    duplicates: count((r) => r.matchStatus === 'DUPLICATE'),
+    alreadyPublished: count((r) => r.matchStatus === 'PUBLISHED'),
+    withErrors: count((r) => r.issues.some((i) => i.level === 'error')),
+  };
+};
+export const importSummary = summarize;
+
+/**
+ * Imports HR's monthly Excel for `period`: parse → validate → match → DRAFT per matched
+ * row (published months are never overwritten: use Correct). Returns the import record.
+ */
+export async function importPayroll(buffer, fileName, period, actor) {
+  if (!monthRange(period)) throw ApiError.badRequest('Please choose a valid month (YYYY-MM).');
+  let parsed;
+  try {
+    parsed = parsePayrollWorkbook(buffer);
+  } catch (err) {
+    throw ApiError.badRequest(err.message);
+  }
+  const employees = await Employee.find({}).select(IMPORT_EMPLOYEE_FIELDS).lean();
+  matchEmployees(parsed.rows, employees);
+  const ids = parsed.rows.filter((r) => r.employeeId).map((r) => r.employeeId);
+  const [existingEntries, uploaded] = await Promise.all([
+    PayrollEntry.find({ period, employeeId: { $in: ids } }),
+    ProfileDocument.find({ documentType: DOCUMENT_TYPE.PAYSLIP, payslipPeriod: period, employeeId: { $in: ids } }).select('employeeId').lean(),
+  ]);
+  const entryBy = new Map(existingEntries.map((e) => [String(e.employeeId), e]));
+  const uploadedFor = new Set(uploaded.map((d) => String(d.employeeId)));
+  const preparedByName = await userDisplayName(actor._id);
+
+  const extra = new Map();
+  for (const row of parsed.rows.filter((r) => r.matchStatus === 'MATCHED')) {
+    const existing = entryBy.get(row.employeeId);
+    const notes = [];
+    if (existing && existing.status !== 'DRAFT') {
+      row.matchStatus = 'PUBLISHED';
+      row.issues.push({ level: 'error', field: 'duplicate', message: `A payslip for this month is already published (${existing.reference}). Use "Correct" to revise it.` });
+      continue;
+    }
+    if (existing) notes.push({ level: 'warning', field: 'source', message: 'Replaced the earlier draft for this month.' });
+    if (uploadedFor.has(row.employeeId) && !existing) notes.push({ level: 'warning', field: 'source', message: 'An uploaded payslip PDF exists for this month: publishing replaces it (the uploaded file is kept for audit).' });
+    extra.set(row.rowNumber, notes);
+    row.issues.push(...notes);
+  }
+  const imp = await PayrollImport.create({
+    period,
+    fileName: String(fileName || 'payroll.xlsx').slice(0, 150),
+    sheet: parsed.sheet,
+    headerRow: parsed.headerRow,
+    mapped: parsed.mapped,
+    fileIssues: parsed.fileIssues,
+    rows: parsed.rows.map((r) => ({ ...r, employeeId: r.employeeId || null })),
+    uploadedBy: actor._id,
+    uploadedByName: preparedByName,
+  });
+  const byId = new Map(employees.map((e) => [String(e._id), e]));
+  await Promise.all(
+    imp.rows.map(async (row) => {
+      if (row.matchStatus !== 'MATCHED') return;
+      const entry = await draftFromRow(row, imp, byId.get(String(row.employeeId)), entryBy.get(String(row.employeeId)), actor._id, preparedByName, extra.get(row.rowNumber) || []);
+      row.entryId = entry._id;
+    })
+  );
+  await imp.save();
+  await recordAudit({ actorId: actor._id, action: 'PAYROLL_IMPORTED', targetType: 'PayrollImport', targetId: imp._id, description: `Imported payroll Excel for ${period}: ${imp.rows.length} row(s), ${summarize(imp).drafted} draft(s)` });
+  return imp;
+}
+
+/** HR chooses the employee for an unmatched / ambiguous / duplicate row. */
+export async function resolveImportRow(importId, rowNumber, employeeId, actor) {
+  const imp = await PayrollImport.findById(importId);
+  if (!imp) throw ApiError.notFound('Import not found.');
+  const row = imp.rows.find((r) => r.rowNumber === Number(rowNumber));
+  if (!row) throw ApiError.notFound('Row not found.');
+  if (row.entryId) throw ApiError.conflict('This row already has a draft. Edit the draft instead.');
+  const employee = await Employee.findById(employeeId).select(IMPORT_EMPLOYEE_FIELDS).lean();
+  if (!employee) throw ApiError.badRequest('Employee not found.');
+  const taken = imp.rows.find((r) => r !== row && r.entryId && String(r.employeeId) === String(employee._id));
+  if (taken) throw ApiError.conflict(`That employee is already matched to row ${taken.rowNumber}.`);
+  const existing = await PayrollEntry.findOne({ period: imp.period, employeeId: employee._id });
+  if (existing && existing.status !== 'DRAFT') throw ApiError.conflict(`A payslip for this month is already published for this employee (${existing.reference}). Use "Correct".`);
+  row.employeeId = employee._id;
+  row.matchStatus = 'MATCHED';
+  row.issues = row.issues.filter((i) => !(i.level === 'error' && ['name', 'employeeCode', 'duplicate'].includes(i.field)));
+  row.issues.push({ level: 'warning', field: 'name', message: `Matched by HR to ${employeeName(employee)}${employee.employeeCode ? ` (${employee.employeeCode})` : ''}.` });
+  const rowsPlain = imp.rows.map((r) => ({ employeeId: r.employeeId ? String(r.employeeId) : null, matchStatus: r.matchStatus, issues: r.issues }));
+  markDuplicates(rowsPlain);
+  imp.rows.forEach((r, i) => {
+    r.matchStatus = rowsPlain[i].matchStatus;
+    r.issues = rowsPlain[i].issues;
+  });
+  if (row.matchStatus !== 'MATCHED') throw ApiError.conflict('That employee is already in another row of this file.');
+  const entry = await draftFromRow(row, imp, employee, existing, actor._id, await userDisplayName(actor._id), existing ? [{ level: 'warning', field: 'source', message: 'Replaced the earlier draft for this month.' }] : []);
+  row.entryId = entry._id;
+  imp.markModified('rows');
+  await imp.save();
+  await recordAudit({ actorId: actor._id, action: 'PAYROLL_IMPORT_ROW_MATCHED', targetType: 'PayrollImport', targetId: imp._id, description: `Row ${row.rowNumber} ("${row.name}") matched to ${employeeName(employee)} for ${imp.period}` });
+  return imp;
 }
 
 export const isObjectId = (v) => mongoose.isValidObjectId(v);

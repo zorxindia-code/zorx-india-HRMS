@@ -9,9 +9,17 @@ const line = z.object({
 });
 
 export const prepareSchema = z.object({ period: PERIOD, employeeIds: z.array(ID).max(500).optional() });
+const rupees = z.number().min(0).max(1e9).nullable();
+const qty = z.number().min(0).max(1000).nullable();
 export const updateDraftSchema = z.object({
-  earnings: z.array(line).max(12).optional(),
-  deductions: z.array(line).max(12).optional(),
+  earnings: z.array(line).max(10).optional(),
+  deductions: z.array(line).max(10).optional(),
+  // EXCEL drafts: the sheet's fields (rupees); revalidated on save, never corrected.
+  excel: z
+    .object({ basic: rupees, gross: rupees, otAllowance: rupees, punchingFine: rupees, otherFine: rupees, totalDeduction: rupees, net: rupees, workingDays: qty, leave: qty, otHours: qty, np: z.string().max(20) })
+    .partial()
+    .optional(),
+  bank: z.object({ name: z.string().max(100), ifsc: z.string().max(20), branch: z.string().max(100), account: z.string().regex(/^[0-9A-Za-z ]{0,24}$/, 'Account number: letters and digits only') }).partial().optional(),
   payableDays: z.number().min(0).max(31).multipleOf(0.5).nullable().optional(),
   paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   paymentStatus: z.enum(['PENDING', 'PAID']).optional(),
@@ -19,3 +27,5 @@ export const updateDraftSchema = z.object({
 });
 export const publishSchema = z.object({ ids: z.array(ID).min(1).max(500), confirm: z.literal(true, { errorMap: () => ({ message: 'Confirm before publishing.' }) }) });
 export const reviseSchema = z.object({ reason: z.string().trim().min(5, 'Give the reason for the correction.').max(200) });
+
+export const matchRowSchema = z.object({ employeeId: ID });
