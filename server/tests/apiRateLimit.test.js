@@ -2,7 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { env } from '../src/config/env.js';
-import { createApiLimiter, apiRateLimitKey } from '../src/middleware/apiRateLimit.js';
+import { createApiLimiter, apiRateLimitKey, apiLimitFromEnv, API_LIMIT } from '../src/middleware/apiRateLimit.js';
 
 // 2026-11-13 regression: everyone in the office shares one IP, and a per-IP limit
 // meant one busy office blocked check-out for all. Each signed-in user now has
@@ -86,4 +86,37 @@ test('GET /api/version on Vercel reports the Vercel commit, branch and platform'
       else process.env[k] = v;
     }
   }
+});
+
+describe('API_RATE_LIMIT override (staging load tests only)', () => {
+  const saved = process.env.API_RATE_LIMIT;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.API_RATE_LIMIT;
+    else process.env.API_RATE_LIMIT = saved;
+  });
+
+  test('unset → the production allowance (300 per 15 min)', () => {
+    delete process.env.API_RATE_LIMIT;
+    expect(apiLimitFromEnv()).toBe(API_LIMIT);
+    expect(API_LIMIT).toBe(300);
+  });
+
+  test('a positive integer replaces it; anything else is ignored', () => {
+    process.env.API_RATE_LIMIT = '50000';
+    expect(apiLimitFromEnv()).toBe(50000);
+    for (const bad of ['0', '-5', 'lots', '1.5', '']) {
+      process.env.API_RATE_LIMIT = bad;
+      expect(apiLimitFromEnv()).toBe(API_LIMIT);
+    }
+  });
+
+  test('the limiter built without an explicit limit uses it', async () => {
+    process.env.API_RATE_LIMIT = '2';
+    const app = express();
+    app.use(createApiLimiter());
+    app.get('/x', (req, res) => res.json({ ok: true }));
+    const statuses = [];
+    for (let i = 0; i < 3; i += 1) statuses.push((await request(app).get('/x')).status);
+    expect(statuses).toEqual([200, 200, 429]);
+  });
 });

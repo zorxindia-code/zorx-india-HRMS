@@ -17,6 +17,16 @@ import { env } from '../config/env.js';
 export const API_WINDOW_MS = 15 * 60 * 1000;
 export const API_LIMIT = 300;
 
+/**
+ * API_RATE_LIMIT overrides the per-15-minute allowance (positive integer). Meant for
+ * the firewall-restricted staging API during controlled load tests only; production
+ * leaves it unset (300).
+ */
+export function apiLimitFromEnv() {
+  const n = Number(process.env.API_RATE_LIMIT);
+  return Number.isInteger(n) && n > 0 ? n : API_LIMIT;
+}
+
 function tokenFrom(req) {
   const header = req.headers.authorization;
   if (header && header.startsWith('Bearer ')) return header.slice('Bearer '.length);
@@ -42,7 +52,7 @@ export function apiRateLimitKey(req) {
   return `ip:${req.ip}`;
 }
 
-export function createApiLimiter({ limit = API_LIMIT, windowMs = API_WINDOW_MS, skip } = {}) {
+export function createApiLimiter({ limit = apiLimitFromEnv(), windowMs = API_WINDOW_MS, skip } = {}) {
   return rateLimit({
     windowMs,
     limit,
