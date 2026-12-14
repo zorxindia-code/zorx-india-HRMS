@@ -97,6 +97,23 @@ His check-in and overtime rules are unchanged.
 
 Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
 
+## Deployed 14 Dec 2026 (night): `main` 704d74f
+
+- **Employee eligibility rule:** `fix/employee-eligibility`, merged and live.
+- **Nidal's Dubai display time:** `config/nidal-dubai-time`, merged and live.
+- **New employee NIDAL ALI NAJEEB:** employee `6b20078451cae0be11eaf4ac`, user `6b20078451cae0be11eaf4aa`, EMPLOYEE, ACTIVE. He must change his password at first sign-in.
+  - Designation: Video Editor. Employee code: blank.
+  - Copied from Rifan: schedule 11:30–19:30 IST (10:00–18:00 Dubai), 420 min daily target, overtime cut-off 20:30 IST, the Dubai Emarat Atrium attendance site (200 m), and Dubai display time.
+  - Not copied: Rifan's onsite-work permission and his leave-start exception (owner to decide).
+  - Joining date 14 Dec 2026 is a placeholder; HR to confirm.
+  - HR to fill in department, contact details, salary and bank details.
+- **Owner decisions pending:**
+  - Mohammed Ajmal M is still active. Keep him active?
+  - Delete Mohammed Ihsan's December 2026 test payslip?
+  - Give Nidal onsite work?
+- **Super Admin:** turn on the attendance rules (effective 2026-12-15).
+- **HR:** add Shijin P's 17:20 check-out time.
+
 ## Architecture (keep unchanged)
 
 | Part | Where | Notes |
