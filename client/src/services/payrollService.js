@@ -73,3 +73,12 @@ export async function matchImportRow(importId, rowNumber, employeeId) {
   const { data } = await apiClient.post(`/payroll/imports/${importId}/rows/${rowNumber}/match`, { employeeId });
   return data.data;
 }
+/** HR confirms this exact version (mapping, attendance, salary). adjustmentReason only for a totals mismatch. */
+export async function reviewEntry(id, { version, adjustmentReason }) {
+  const { data } = await apiClient.post(`/payroll/${id}/review`, { version, confirm: true, ...(adjustmentReason ? { adjustmentReason } : {}) });
+  return data.data;
+}
+export async function remapEntry(id, employeeId) {
+  const { data } = await apiClient.post(`/payroll/${id}/remap`, { employeeId });
+  return data.data;
+}

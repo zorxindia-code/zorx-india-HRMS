@@ -31,7 +31,7 @@ await step('HR prepares this month\'s payroll drafts', async () => {
   await login(hr, ACCOUNTS.hr);
   await hr.getByRole('heading', { name: 'Admin Dashboard' }).waitFor({ timeout: 15000 });
   await hr.goto(`${BASE}/admin/payslips`);
-  await hr.getByRole('button', { name: /Prepare drafts for all active employees/ }).click();
+  await hr.getByRole('button', { name: 'Prepare manual drafts' }).click();
   await hr.getByText(/draft\(s\) prepared|already has an entry/).first().waitFor({ timeout: 15000 });
   await hr.getByRole('cell', { name: /Asha Tester/ }).first().waitFor({ timeout: 10000 });
 }, hr);
@@ -50,9 +50,10 @@ await step('HR enters Asha\'s amounts; totals are sums only', async () => {
   await hr.getByLabel('Deductions amount 1').fill('2000');
   await hr.getByLabel('Payable days').fill('24.5');
   await hr.getByText('₹33,000.50').first().waitFor({ timeout: 5000 });
-  await hr.getByRole('button', { name: 'Save draft' }).click();
-  await hr.getByText('Draft saved.').first().waitFor({ timeout: 10000 });
-  await hr.getByRole('row', { name: /Asha Tester.*₹33,000\.50/ }).waitFor({ timeout: 10000 });
+  await hr.getByLabel('I have verified the employee mapping, attendance details and salary information.').check();
+  await hr.getByRole('button', { name: 'Save & Mark as Reviewed' }).click();
+  await hr.getByText('Saved and marked as reviewed.').first().waitFor({ timeout: 10000 });
+  await hr.getByRole('row', { name: /Asha Tester.*₹33,000\.50.*Ready to Publish/ }).waitFor({ timeout: 10000 });
 }, hr);
 
 await step('HR previews the draft PDF (single A4 page)', async () => {
@@ -71,7 +72,8 @@ await step('HR publishes after confirming; the employee is notified and download
   const row = hr.getByRole('row', { name: /Asha Tester/ });
   await row.getByRole('checkbox').check();
   await hr.getByRole('button', { name: /Publish selected \(1\)/ }).click();
-  await hr.getByRole('button', { name: 'Publish', exact: true }).click();
+  await hr.getByText('Have you verified the payroll details and approved these payslips for publication?').waitFor();
+  await hr.getByRole('button', { name: 'Yes, publish' }).click();
   await hr.getByText(/1 of 1 payslip\(s\) published/).first().waitFor({ timeout: 15000 });
   await login(asha, ACCOUNTS.employee);
   await asha.getByRole('heading', { name: /Good (Morning|Afternoon|Evening), Asha/ }).waitFor({ timeout: 15000 });

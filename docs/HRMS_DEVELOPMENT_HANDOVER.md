@@ -154,14 +154,35 @@ Code: `server/src/services/attendancePolicyService.js`. Settings: **Office Setti
   - Samples (synthetic): `docs/samples/sample-excel-payslip-synthetic.pdf` and `.png`.
 - **Employees:** they see only their own payslips, with net salary, published date and publisher, preview and download. Responses are `no-store`.
 
+## Feature: mandatory payroll review (before any payslip is published)
+
+- **NP = Net Present.** It is labelled "Net Present (NP)" in the import, review table, editor and PDF.
+- **Review states:** Pending Review, Requires Correction, Reviewed (with notes or an approved adjustment), Ready to Publish, Published, Failed (last publish failed).
+  - Extraction never marks a record reviewed.
+- **The review rule, enforced on the server:** `POST /api/payroll/:id/review` needs the explicit confirmation ("I have verified the employee mapping, attendance details and salary information.") and the current `version`.
+  - Every save bumps `version` and resets the review.
+  - Publishing atomically claims only the exact reviewed version, so a concurrent edit can never publish an unreviewed version.
+  - A stale editor (old `version` in PATCH) is refused.
+- **Totals mismatch:** HR either corrects it, or approves it as an **adjustment with a reason**. The adjustment is audited (`PAYROLL_ADJUSTMENT_APPROVED`) and stored in the revision history. Missing or invalid values cannot be adjusted.
+- **Original values:** `excelOriginal` and `bankOriginal` keep exactly what was extracted. The editor shows "Imported: …" next to any corrected value.
+- **Wrong match:** `POST /api/payroll/:id/remap` moves a first draft to another employee. The review starts again and the move is audited.
+- **Edit modal:** mapping, every field, automatic totals (can be switched off for manual correction), and the adjustment reason. Buttons: Cancel, Save Draft, Save & Mark as Reviewed, Preview Payslip (saves first).
+- **Review table:** every column in the spec, scrolling horizontally. Summary: employees, imported, requires correction, pending, reviewed, published, total net.
+  - Publish is disabled when the selection includes an unreviewed or invalid record.
+  - The final confirmation shows the month, selected, reviewed, invalid/pending and total net, then asks "Have you verified…".
+- **PDF:**
+  - The draft preview carries a DRAFT watermark, "not issued" and "Approved on: Not approved (draft)".
+  - The final PDF has no watermark and shows Prepared by, Reviewed by, Published by, and the approval date and time.
+  - Samples: `docs/samples/sample-excel-payslip-synthetic.pdf` and `…-DRAFT-preview-synthetic.pdf`.
+
 ## Tests (14 Dec 2026, feature branch)
 
 | | Result |
 |---|---|
-| Server, full run | 780/787 (55 suites); the 7 failures are the known flake below, and those 3 suites pass alone (63/63) |
+| Server, full run | **797/797** (56 suites, latest run) |
 | Server, focused | `payrollImport` 15/15, `payroll` 9/9, `payslips`, `documentStorage` |
 | Client | **168/168**, ESLint clean, production build OK |
-| Browser E2E | **49/49**: `cache-session` 10, `flows` 27, `payroll-attendance` 7, `excel-payroll` 5, on two local Render-entry backends sharing one replica set |
+| Browser E2E | **51/51**: `cache-session` 10, `flows` 27, `payroll-attendance` 7, `excel-payroll` 7, on two local Render-entry backends sharing one replica set |
 
 New server suites:
 - `attendancePolicy`: boundary table for a normal employee and a 17:20 override, real punches, totals
@@ -205,7 +226,6 @@ Earlier observations:
 2. **After deploy:** HR sets Shijin P's 17:20 override (record `_id 6aabba950573c80dc46eb6bc`). It is effective from a date the owner chooses.
 3. **Open the three PRs, in order;** owner approval is needed for merges and deploys.
 4. **Measure one real payslip PDF's size** for capacity planning. Generated payslips are about 13 KB, so 19 × 12 ≈ 3 MB a year.
-5. **HR to confirm what NP means** and its label; it is printed as "NP" until then.
 6. **HR to check the sample payslip** (`docs/samples/sample-excel-payslip-synthetic.pdf`) and try one real Excel export on a local or staging stack before the first live month. Never upload real salaries to production before deploy approval.
 7. **HR re-uploads the 8 lost profile pictures** after the storage release.
 8. **Optional, owner's call:** delete `sample_mflix` and the old `zorx_ms_staging` from Cluster0, which frees about 156 MB.

@@ -1,6 +1,7 @@
 // Excel payroll through the real UI (synthetic accounts and synthetic salary data only).
 // Run after flows.mjs on the local stack:  E2E_PASSWORD=… node excel-payroll.mjs
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { browser, context, login, BASE, API, PASSWORD, ACCOUNTS } from './lib.mjs';
 import { writeXlsx, readXlsx } from '../server/src/utils/xlsx.js';
 
@@ -69,10 +70,39 @@ await step('HR chooses the employee for the unknown name; a third draft is prepa
   await hr.getByRole('row', { name: /Hema Tester.*EXCEL/ }).waitFor({ timeout: 10000 });
 }, hr);
 
-await step('HR publishes all error-free drafts after confirming', async () => {
-  await hr.getByRole('button', { name: 'Select all drafts without errors' }).click();
+await step('Unreviewed drafts cannot be published: selecting one disables Publish', async () => {
+  await hr.getByText('Net Present (NP)', { exact: true }).first().waitFor();
+  await hr.getByRole('row', { name: /Asha Tester.*Pending Review/ }).getByRole('checkbox').check();
+  expect(await hr.getByRole('button', { name: /Publish selected \(1\)/ }).isDisabled(), 'publish enabled for an unreviewed record');
+  await hr.getByRole('button', { name: 'Clear selection' }).click();
+}, hr);
+
+await step('HR edits a value (totals recalculate; the imported value stays visible) and marks each record reviewed', async () => {
+  const reviewRow = async (who, edit) => {
+    await hr.getByRole('row').filter({ has: hr.getByText(who, { exact: true }) }).getByRole('button', { name: 'Edit' }).click(); // exact name (not 'reviewed by …')
+    await hr.getByText(/^Review payroll/).waitFor();
+    if (edit) await edit();
+    await hr.getByLabel('I have verified the employee mapping, attendance details and salary information.').check();
+    await hr.getByRole('button', { name: 'Save & Mark as Reviewed' }).click();
+    await hr.getByText('Saved and marked as reviewed.').first().waitFor({ timeout: 10000 });
+  };
+  await reviewRow('Asha Tester', async () => {
+    await hr.getByLabel('Punching fine', { exact: true }).fill('150');
+    expect((await hr.getByLabel('Total deductions', { exact: true }).inputValue()) === '150', 'total deductions not recalculated');
+    expect((await hr.getByLabel('Net salary', { exact: true }).inputValue()) === '25975.5', 'net not recalculated');
+    expect((await hr.getByText('Imported: ₹100.00').count()) === 2, 'imported values not shown'); // punching fine and total deductions
+  });
+  await reviewRow('Meera Tester');
+  await reviewRow('Hema Tester');
+  await hr.getByRole('row', { name: /Asha Tester.*₹25,975\.50.*Ready to Publish/ }).waitFor({ timeout: 10000 });
+}, hr);
+
+await step('Final confirmation shows the month, counts and total; HR publishes all reviewed records', async () => {
+  await hr.getByRole('button', { name: 'Select all reviewed (3)' }).click();
   await hr.getByRole('button', { name: /Publish selected \(3\)/ }).click();
-  await hr.getByRole('button', { name: 'Publish', exact: true }).click();
+  await hr.getByText('Have you verified the payroll details and approved these payslips for publication?').waitFor();
+  await hr.getByText('₹95,925.50').first().waitFor(); // 25,975.50 + 29,950.00 + 40,000.00
+  await hr.getByRole('button', { name: 'Yes, publish' }).click();
   await hr.getByText(/3 of 3 payslip\(s\) published/).first().waitFor({ timeout: 20000 });
 }, hr);
 
@@ -88,6 +118,7 @@ await step('Meera sees her payslip with net salary and publisher, and downloads 
   const pdf = fs.readFileSync(await (await dl).path());
   expect(pdf.subarray(0, 5).toString() === '%PDF-' && /\/Count 1/.test(pdf.toString('latin1')), 'not a one-page PDF');
   expect(!pdf.toString('latin1').includes('00099988877'), 'full bank account number in the PDF');
+  expect(!/DRAFT/.test(zlib.inflateSync(pdf.subarray(pdf.indexOf('stream\n', pdf.indexOf('/FlateDecode')) + 7, pdf.indexOf('\nendstream', pdf.indexOf('/FlateDecode')))).toString('latin1')), 'published PDF still marked DRAFT');
   fs.writeFileSync(`${OUT}excel-payslip-meera.pdf`, pdf);
   const mine = (await (await fetch(`${API}/documents/payslips/me`, { headers: { Authorization: `Bearer ${await token('meera@e2e.test')}` } })).json()).data;
   const doc = mine.find((p) => p.payslipPeriod === PERIOD);
