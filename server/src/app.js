@@ -10,6 +10,7 @@ import routes from './routes/index.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
 import { PROFILE_PICTURES_DIR } from './services/fileStorageService.js';
 import { createApiLimiter } from './middleware/apiRateLimit.js';
+import { createLoadShedder } from './middleware/loadShedding.js';
 import { isAllowedOrigin } from './utils/origins.js';
 import { deploymentInfo, isVercel } from './config/runtime.js';
 import { vercelClientIp, VERCEL_TRUST_PROXY } from './middleware/clientIp.js';
@@ -81,8 +82,8 @@ export function createApp({ dbReady = null, ensureDb = null } = {}) {
     cors({
       origin: (origin, callback) => callback(null, !origin || isAllowedOrigin(origin)),
       credentials: true,
-      // Lets the browser read export filenames (reports CSV/PDF) across origins.
-      exposedHeaders: ['Content-Disposition', 'X-Request-Id', 'Server-Timing'],
+      // Lets the browser read export filenames (reports CSV/PDF) and Retry-After (503 SERVER_BUSY) across origins.
+      exposedHeaders: ['Content-Disposition', 'X-Request-Id', 'Server-Timing', 'Retry-After'],
       optionsSuccessStatus: 204,
     })
   );
@@ -137,6 +138,19 @@ export function createApp({ dbReady = null, ensureDb = null } = {}) {
   // Profile pictures only — intentionally public (rendered as <img> across the
   // app), unlike the private/authenticated employee document downloads.
   app.use('/uploads/profile-pictures', express.static(PROFILE_PICTURES_DIR, { maxAge: '7d' }));
+
+  // Overload protection (Vercel only by default) — before any database work; see loadShedding.js.
+  let lastShedLog = 0;
+  app.use(
+    '/api',
+    createLoadShedder({
+      onShed: ({ inFlight, shed }) => {
+        if (isTest || Date.now() - lastShedLog < 10_000) return; // at most one log line per 10 s
+        lastShedLog = Date.now();
+        console.warn(`[overload] refused with 503 (in flight ${inFlight}, refused so far ${shed})`);
+      },
+    })
+  );
 
   if (ensureDb) {
     app.use('/api', (req, res, next) => {

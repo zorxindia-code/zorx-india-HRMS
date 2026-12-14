@@ -19,6 +19,18 @@ const positiveInt = (name) => {
  *  MONGO_MAX_POOL_SIZE                 default 10 on Vercel (driver: 100)
  *  MONGO_MAX_IDLE_TIME_MS              default 10000 on Vercel (driver: 0 = never)
  *  MONGO_SERVER_SELECTION_TIMEOUT_MS   default 10000 on Vercel (driver: 30000)
+ *  MONGO_CONNECT_TIMEOUT_MS            default 10000 on Vercel (driver: 30000) — a throttled TLS
+ *                                      handshake fails in seconds instead of holding the request
+ *  MONGO_WAIT_QUEUE_TIMEOUT_MS         default 5000 on Vercel (driver: 0 = wait forever) — a request
+ *                                      that cannot get a pooled connection in time gets 503
+ *                                      SERVER_BUSY (errorHandler.js) instead of piling up
+ *  MONGO_MAX_CONNECTING                default 2 everywhere (driver default): new connections an
+ *                                      instance may be handshaking at once, so a burst never turns
+ *                                      into a burst of TLS handshakes against Atlas
+ *  Connection storm arithmetic (Atlas M0: 500 connections): each Vercel instance holds at most
+ *  maxPoolSize + one monitoring socket per replica-set member (3) — 13 with the defaults. The
+ *  driver already monitors by polling in FaaS environments (it detects VERCEL); it is set
+ *  explicitly below so a driver change cannot double that to two sockets per member.
  *  MONGO_AUTO_INDEX                    "true"/"false"; default true everywhere (Mongoose default).
  *                                      Index builds stay ON because data integrity depends on them:
  *                                      the unique (employeeId, date) attendance index is what refuses a
@@ -35,6 +47,13 @@ export function connectionOptions(onVercel = isVercel()) {
   if (maxPoolSize !== undefined) options.maxPoolSize = Math.max(1, maxPoolSize);
   if (maxIdleTimeMS !== undefined) options.maxIdleTimeMS = maxIdleTimeMS;
   if (serverSelectionTimeoutMS !== undefined) options.serverSelectionTimeoutMS = serverSelectionTimeoutMS;
+  const connectTimeoutMS = positiveInt('MONGO_CONNECT_TIMEOUT_MS') ?? (onVercel ? 10_000 : undefined);
+  const waitQueueTimeoutMS = positiveInt('MONGO_WAIT_QUEUE_TIMEOUT_MS') ?? (onVercel ? 5_000 : undefined);
+  const maxConnecting = positiveInt('MONGO_MAX_CONNECTING');
+  if (connectTimeoutMS !== undefined) options.connectTimeoutMS = connectTimeoutMS;
+  if (waitQueueTimeoutMS !== undefined) options.waitQueueTimeoutMS = waitQueueTimeoutMS;
+  if (maxConnecting !== undefined) options.maxConnecting = Math.max(1, maxConnecting);
+  if (onVercel) options.serverMonitoringMode = 'poll';
   // `npm run db:indexes` still reports index status (read-only); `-- --apply` creates missing ones.
   const autoIndex = process.env.MONGO_AUTO_INDEX;
   if (autoIndex === 'true' || autoIndex === 'false') options.autoIndex = autoIndex === 'true';

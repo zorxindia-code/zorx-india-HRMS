@@ -118,14 +118,57 @@ describe('connection options', () => {
     expect(connectionOptions(false)).toEqual({ dbName: 'zorx-ms-test' });
   });
 
-  test('Vercel: small pool, idle connections closed, fast failure; indexes still built, collections not pre-created', () => {
-    expect(connectionOptions(true)).toEqual({ dbName: 'zorx-ms-test', maxPoolSize: 10, maxIdleTimeMS: 10_000, serverSelectionTimeoutMS: 10_000, autoCreate: false });
+  const VERCEL_DEFAULTS = {
+    dbName: 'zorx-ms-test',
+    maxPoolSize: 10,
+    maxIdleTimeMS: 10_000,
+    serverSelectionTimeoutMS: 10_000,
+    connectTimeoutMS: 10_000,
+    waitQueueTimeoutMS: 5_000,
+    serverMonitoringMode: 'poll',
+    autoCreate: false,
+  };
+
+  test('Vercel: small pool, idle connections closed, fast failure, polling monitors; indexes still built, collections not pre-created', () => {
+    expect(connectionOptions(true)).toEqual(VERCEL_DEFAULTS);
   });
 
   test('environment variables override the defaults', async () => {
-    await withEnv({ MONGO_MAX_POOL_SIZE: '25', MONGO_MAX_IDLE_TIME_MS: '30000', MONGO_SERVER_SELECTION_TIMEOUT_MS: '5000', MONGO_AUTO_INDEX: 'true' }, () => {
-      expect(connectionOptions(true)).toEqual({ dbName: 'zorx-ms-test', maxPoolSize: 25, maxIdleTimeMS: 30_000, serverSelectionTimeoutMS: 5_000, autoIndex: true, autoCreate: false });
-    });
+    await withEnv(
+      {
+        MONGO_MAX_POOL_SIZE: '25',
+        MONGO_MAX_IDLE_TIME_MS: '30000',
+        MONGO_SERVER_SELECTION_TIMEOUT_MS: '5000',
+        MONGO_CONNECT_TIMEOUT_MS: '7000',
+        MONGO_WAIT_QUEUE_TIMEOUT_MS: '2000',
+        MONGO_MAX_CONNECTING: '1',
+        MONGO_AUTO_INDEX: 'true',
+      },
+      () => {
+        expect(connectionOptions(true)).toEqual({
+          ...VERCEL_DEFAULTS,
+          maxPoolSize: 25,
+          maxIdleTimeMS: 30_000,
+          serverSelectionTimeoutMS: 5_000,
+          connectTimeoutMS: 7_000,
+          waitQueueTimeoutMS: 2_000,
+          maxConnecting: 1,
+          autoIndex: true,
+        });
+      }
+    );
+  });
+
+  test('the Vercel options are accepted by the driver (a real connection opens and queries)', async () => {
+    const conn = await mongoose.createConnection(uri, { ...connectionOptions(true), dbName: 'zorx-ms-options-probe' }).asPromise();
+    try {
+      expect((await conn.db.admin().command({ ping: 1 })).ok).toBe(1);
+      const client = conn.getClient();
+      expect(client.options.waitQueueTimeoutMS).toBe(5_000);
+      expect(client.options.serverMonitoringMode).toBe('poll');
+    } finally {
+      await conn.close();
+    }
   });
 
   /** Commands a fresh connection sends when every model is registered and one query runs. */

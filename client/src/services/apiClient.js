@@ -2,6 +2,7 @@ import axios from 'axios';
 import { beginSave, endSave } from '../pwa/updateGuard.js';
 import { ensureAccessToken, renewAccessToken, clearSession } from './session.js';
 import { TOO_LARGE_MESSAGE } from '../utils/uploadLimits.js';
+import { getRetryDelayMs } from './retryDelay.js';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -10,7 +11,6 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 // temporary server error; changes (POST/PATCH/DELETE) are never retried
 // automatically — the caller checks the server state instead (attendance).
 export const REQUEST_TIMEOUT_MS = 45_000;
-const GET_RETRY_DELAY_MS = 1_500;
 const RETRYABLE_STATUS = new Set([502, 503, 504]);
 
 export const apiClient = axios.create({
@@ -73,7 +73,7 @@ apiClient.interceptors.response.use(
     const isRead = (config.method || 'get').toLowerCase() === 'get';
     if (isRead && !config.zmRetried && (!error.response || RETRYABLE_STATUS.has(status)) && !axios.isCancel(error)) {
       config.zmRetried = true;
-      await new Promise((r) => setTimeout(r, GET_RETRY_DELAY_MS));
+      await new Promise((r) => setTimeout(r, getRetryDelayMs(error)));
       return apiClient(config);
     }
 
