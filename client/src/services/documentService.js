@@ -103,3 +103,9 @@ export async function downloadDocument(id, fileName) {
   link.remove();
   setTimeout(() => window.URL.revokeObjectURL(url), 60000);
 }
+
+/** Permanently deletes one payslip (Super Admin / HR; enforced by the server). */
+export async function deletePayslip(id) {
+  const { data } = await apiClient.delete(`/documents/payslips/${id}`);
+  return data;
+}

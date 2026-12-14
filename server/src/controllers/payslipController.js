@@ -7,6 +7,7 @@ import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAudit } from '../services/auditService.js';
 import { storeDocumentFile, deleteStoredDocument, safeOriginalName } from '../services/fileStorageService.js';
+import { User } from '../models/User.js';
 import { DOCUMENT_TYPE } from '../utils/constants.js';
 
 // Payslips are ProfileDocuments of type PAYSLIP: same private storage and the same
@@ -63,8 +64,13 @@ export const listPayslips = asyncHandler(async (req, res) => {
     .populate({ path: 'employeeId', select: 'firstName lastName employeeCode' })
     .populate({ path: 'uploadedBy', select: 'email' })
     .sort({ payslipPeriod: -1, updatedAt: -1 })
-    .limit(500);
-  sendSuccess(res, { data: payslips });
+    .limit(500)
+    .lean();
+  // The payroll reference, for payslips published from payroll (uploaded PDFs have none).
+  const refs = await PayrollEntry.find({ payslipDocumentId: { $in: payslips.map((p) => p._id) } }).select('payslipDocumentId reference').lean();
+  const refBy = new Map(refs.map((r) => [String(r.payslipDocumentId), r.reference]));
+  res.setHeader('Cache-Control', 'private, no-store');
+  sendSuccess(res, { data: payslips.map((p) => ({ ...p, reference: refBy.get(String(p._id)) || null })) });
 });
 
 /**
@@ -151,4 +157,34 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
     if (!kept) await deleteStoredDocument(stored);
     throw err;
   }
+});
+
+/**
+ * DELETE /documents/payslips/:id — Super Admin / HR. Permanently removes ONE payslip:
+ * the record first (the employee can no longer list or download it), then its file
+ * (GridFS, or a legacy disk file — already missing is fine). Refused while the payslip is
+ * being published or if it was replaced meanwhile. A payroll entry that published it keeps
+ * its financial history; only its link to the deleted file is cleared. Audited.
+ */
+export const deletePayslip = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw ApiError.notFound('Payslip not found.');
+  const doc = await ProfileDocument.findOne({ _id: req.params.id, documentType: DOCUMENT_TYPE.PAYSLIP }).populate('employeeId', 'firstName lastName employeeCode').lean();
+  if (!doc) throw ApiError.notFound('Payslip not found.');
+  if (await PayrollEntry.exists({ payslipDocumentId: doc._id, status: 'PUBLISHING' })) throw ApiError.conflict('This payslip is being published right now. Try again in a moment.');
+  // Only the exact version that was read (a replacement in between changes storedFileName).
+  const removed = await ProfileDocument.deleteOne({ _id: doc._id, storedFileName: doc.storedFileName });
+  if (!removed.deletedCount) throw ApiError.conflict('This payslip was just replaced or deleted. Reload and try again.');
+  await deleteStoredDocument(doc); // never throws; a missing file is fine
+  await PayrollEntry.updateMany({ payslipDocumentId: doc._id }, { $set: { payslipDocumentId: null } });
+  const name = `${doc.employeeId?.firstName || ''} ${doc.employeeId?.lastName || ''}`.trim();
+  const actor = await User.findById(req.user._id).select('email').lean();
+  await recordAudit({
+    actorId: req.user._id,
+    action: 'PAYSLIP_DELETED',
+    targetType: 'ProfileDocument',
+    targetId: doc._id,
+    description: `Deleted ${periodLabel(doc.payslipPeriod)} payslip for ${name}`,
+    metadata: { employeeId: String(doc.employeeId?._id || doc.employeeId), period: doc.payslipPeriod, storage: doc.storage || 'disk', deletedBy: actor?.email },
+  });
+  sendSuccess(res, { message: 'Payslip deleted successfully.' });
 });

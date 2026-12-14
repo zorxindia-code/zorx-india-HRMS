@@ -32,6 +32,7 @@ router.get('/me', documentController.listMyDocuments);
 router.get('/payslips/me', payslipController.listMyPayslips);
 router.get('/payslips', requireRole(...BACK_OFFICE_ROLES), payslipController.listPayslips);
 router.post('/payslips', requireRole(...BACK_OFFICE_ROLES), blockVirtualUserWrite, handlePayslipUpload, payslipController.uploadPayslip);
+router.delete('/payslips/:id', requireRole(...BACK_OFFICE_ROLES), blockVirtualUserWrite, payslipController.deletePayslip);
 router.get('/admin/all', requireRole(...BACK_OFFICE_ROLES), documentController.listAllDocuments);
 router.get('/employee/:employeeId', requireRole(...BACK_OFFICE_ROLES), documentController.listDocumentsForEmployee);
 router.get('/:id/download', documentController.downloadDocument);
