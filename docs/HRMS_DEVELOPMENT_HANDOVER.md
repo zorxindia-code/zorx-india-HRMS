@@ -1,6 +1,71 @@
 # ZORX HRMS: development handover
 
-Last updated **14 Dec 2026**. No credentials are recorded here. They live only in `server/.env` (production) and `~/.zorx-staging.env` (staging) on the owner's machine.
+Last updated **14 Dec 2026 (evening)**. No credentials are recorded here. They live only in `server/.env` (production) and `~/.zorx-staging.env` (staging) on the owner's machine.
+
+## Production status (14 Dec 2026, evening)
+
+- **`main` on production:** `8b8b73f`, which contains the storage, performance and payroll/attendance releases.
+  - Merged with merge commits: storage `400e924`, then performance `1fc3400`, then the feature `8b8b73f`.
+  - Render and Vercel deploy automatically from `main`.
+  - Pre-deploy backup: `~/Documents/zorx-backups/zorx_ms-20261214-1859-predeploy`.
+- **Read-only checks:**
+  - API health 200; preflight `max-age: 7200`.
+  - Every payroll, attendance and payslip endpoint returns 401 without sign-in.
+  - Indexes built: `one_payslip_per_employee_month`, `one_payroll_per_employee_month`, `period_1_status_1`, `period_1_createdAt_-1`.
+  - 0 GridFS files and 0 payroll records yet.
+- **Next release, prepared and pending a push to `main`:** branch `fix/approved-attendance-policy`. Check-in after 13:30 = **HALF_DAY** (never absent), as approved.
+
+### Approved attendance policy (owner approval 14 Dec 2026, effective **15 Dec 2026** IST)
+
+**Check-in:**
+
+| Time | Result |
+|---|---|
+| ≤ 09:35 | Normal |
+| 09:36–11:00 | LATE |
+| 11:01–13:30 | HALF_DAY |
+| After 13:30 | HALF_DAY |
+
+**Check-out (regular employees):**
+
+| Time | Result |
+|---|---|
+| Before 17:00 | HALF_DAY |
+| 17:00–17:59 | EARLY_CHECKOUT (day = LATE) |
+| ≥ 18:00 | Normal |
+
+**Shijin P** (`_id 6aabba950573c80dc46eb6bc`):
+
+| Time | Result |
+|---|---|
+| Before 17:00 | HALF_DAY |
+| 17:00–17:19 | EARLY_CHECKOUT |
+| ≥ 17:20 | Normal |
+
+His check-in and overtime rules are unchanged.
+
+**Calculations:** late minutes count from 09:35 (09:36 = 1, 09:45 = 10, 10:00 = 25). Early check-out minutes count against the employee's approved check-out time. No deductions, no offset against overtime, and nothing is recalculated historically.
+
+### Activation (in the app, after the fix is deployed and before 09:00 IST on 15 Dec)
+
+1. **Super Admin → Office Settings → Attendance Rules.**
+   - Check the values: 09:35 / 11:00 / 13:30 / 17:00, "Early check-out", "From 09:35".
+   - Set Effective from = **2026-12-15**, tick **Enable these rules**, then Save.
+   - This is audited (`ATTENDANCE_POLICY_CHANGED`).
+2. **HR or Super Admin → Employees → Shijin P → Approved check-out time.**
+   - Enter **17:20**, from **2026-12-15**, with the note "Approved by management, 14 Dec 2026", then Add.
+   - This is audited (`EMPLOYEE_CHECKOUT_OVERRIDE_SET`).
+3. **Read-only check afterwards:** `officesettings.attendancePolicy.enabled = true` with `effectiveFrom 2026-12-15`, and Shijin P has a `checkoutOverrides` entry 17:20 / 2026-12-15.
+
+### Manual HR tasks
+
+- **Mohammed Ihsan's November 2026 payslip:** it was uploaded at 13:32 UTC under the old build, so the file was lost when the server was replaced.
+  - The record is kept.
+  - HR goes to Payroll & Payslips → **Upload PDF**, chooses Mohammed Ihsan and November 2026, selects the original PDF, then **Replace**.
+  - Afterwards the record shows `storage: gridfs`.
+- **Profile pictures:** 8 are lost and show initials until HR uploads replacements; 5 bundled ones are unchanged.
+  - New uploads go to Cloudinary, or are refused with a clear message if Cloudinary isn't configured.
+  - Cloudinary configuration can't be verified without the Render dashboard; the first HR upload confirms it.
 
 ## Architecture (keep unchanged)
 
