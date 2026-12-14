@@ -1,0 +1,59 @@
+import { PayrollEntry } from '../models/PayrollEntry.js';
+import { Employee } from '../models/Employee.js';
+import { asyncHandler } from '../utils/asyncHandler.js';
+import { sendSuccess } from '../utils/ApiResponse.js';
+import { ApiError } from '../utils/ApiError.js';
+import * as payroll from '../services/payrollService.js';
+
+const toPaise = (lines) => lines?.map((l) => ({ label: l.label, amountPaise: Math.round(l.amount * 100) }));
+
+/** GET /payroll?period=YYYY-MM — active employees with this month's entry (if any). */
+export const listPayroll = asyncHandler(async (req, res) => {
+  const { period } = req.query;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period || '')) throw ApiError.badRequest('Please choose a valid month (YYYY-MM).');
+  const [entries, employees] = await Promise.all([
+    PayrollEntry.find({ period }).select('-revisions.fileId').lean(),
+    Employee.find({ status: 'ACTIVE' }).select('firstName lastName employeeCode designation departmentId').populate('departmentId', 'name').sort({ firstName: 1, lastName: 1 }).lean(),
+  ]);
+  const byEmployee = new Map(entries.map((e) => [String(e.employeeId), e]));
+  // Employees who left after their entry was created still appear with it.
+  const extraIds = entries.filter((e) => !employees.some((x) => String(x._id) === String(e.employeeId))).map((e) => e.employeeId);
+  const extra = extraIds.length ? await Employee.find({ _id: { $in: extraIds } }).select('firstName lastName employeeCode designation departmentId').populate('departmentId', 'name').lean() : [];
+  const rows = [...employees, ...extra].map((e) => ({ employee: e, entry: byEmployee.get(String(e._id)) || null }));
+  sendSuccess(res, { data: rows });
+});
+
+export const prepare = asyncHandler(async (req, res) => {
+  const created = await payroll.prepareDrafts(req.body.period, req.body.employeeIds, req.user);
+  sendSuccess(res, { message: created ? `${created} draft(s) prepared.` : 'Every selected employee already has an entry for this month.', data: { created } });
+});
+
+export const update = asyncHandler(async (req, res) => {
+  if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
+  const body = { ...req.body, earnings: toPaise(req.body.earnings), deductions: toPaise(req.body.deductions) };
+  sendSuccess(res, { message: 'Draft saved.', data: await payroll.updateDraft(req.params.id, body, req.user) });
+});
+
+export const refreshAttendance = asyncHandler(async (req, res) => {
+  if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
+  sendSuccess(res, { message: 'Attendance figures refreshed.', data: await payroll.refreshAttendance(req.params.id) });
+});
+
+export const preview = asyncHandler(async (req, res) => {
+  if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
+  const { buffer, name } = await payroll.previewPdf(req.params.id, req.user);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
+  res.send(buffer);
+});
+
+export const publish = asyncHandler(async (req, res) => {
+  const results = await payroll.publishEntries(req.body.ids, req.user);
+  const ok = results.filter((r) => r.ok).length;
+  sendSuccess(res, { message: `${ok} of ${results.length} payslip(s) published.`, data: results });
+});
+
+export const revise = asyncHandler(async (req, res) => {
+  if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
+  sendSuccess(res, { message: 'Revision started. The employee keeps the current payslip until you publish the correction.', data: await payroll.startRevision(req.params.id, req.body.reason, req.user) });
+});

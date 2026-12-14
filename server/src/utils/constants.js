@@ -233,6 +233,7 @@ export const NOTIFICATION_TYPE = Object.freeze({
   ONSITE_SUBMITTED: 'ONSITE_SUBMITTED',
   ONSITE_APPROVED: 'ONSITE_APPROVED',
   ONSITE_REJECTED: 'ONSITE_REJECTED',
+  PAYSLIP_PUBLISHED: 'PAYSLIP_PUBLISHED',
 });
 
 // Profile fields an employee may request HR to change. Only PHONE, ADDRESS, and

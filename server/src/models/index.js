@@ -13,6 +13,7 @@ export { AuditLog } from './AuditLog.js';
 export { OfficeSettings } from './OfficeSettings.js';
 export { EditRequest } from './EditRequest.js';
 export { ProfileDocument } from './ProfileDocument.js';
+export { PayrollEntry } from './PayrollEntry.js';
 export { WorkFromHome } from './WorkFromHome.js';
 export { Holiday } from './Holiday.js';
 export { AuthSession } from './AuthSession.js';
