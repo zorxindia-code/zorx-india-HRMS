@@ -43,6 +43,7 @@ await step('Mobile: employee signs in and checks in on a phone-sized screen', as
   const b = await browser();
   const page = await (await context(b, { mobile: true })).newPage();
   try {
+    stagingSignIns += 1; // a browser sign-in counts against the same per-IP login limit
     await login(page, ACCOUNTS.employee);
     await page.getByRole('button', { name: /CHECK IN/i }).first().waitFor({ timeout: 20000 });
     await page.screenshot({ path: `${OUT}mobile-home.png` });

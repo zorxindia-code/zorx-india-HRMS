@@ -21,9 +21,11 @@ const positiveInt = (name) => {
  *  MONGO_SERVER_SELECTION_TIMEOUT_MS   default 10000 on Vercel (driver: 30000)
  *  MONGO_CONNECT_TIMEOUT_MS            default 10000 on Vercel (driver: 30000) — a throttled TLS
  *                                      handshake fails in seconds instead of holding the request
- *  MONGO_WAIT_QUEUE_TIMEOUT_MS         default 5000 on Vercel (driver: 0 = wait forever) — a request
+ *  MONGO_WAIT_QUEUE_TIMEOUT_MS         default 10000 on Vercel (driver: 0 = wait forever) — a request
  *                                      that cannot get a pooled connection in time gets 503
- *                                      SERVER_BUSY (errorHandler.js) instead of piling up
+ *                                      SERVER_BUSY (errorHandler.js) instead of piling up. 5 s was
+ *                                      too short: 40 simultaneous requests on a COLD instance (pool
+ *                                      still opening its first TLS connections) waited longer (staging)
  *  MONGO_MAX_CONNECTING                default 2 everywhere (driver default): new connections an
  *                                      instance may be handshaking at once, so a burst never turns
  *                                      into a burst of TLS handshakes against Atlas
@@ -48,7 +50,7 @@ export function connectionOptions(onVercel = isVercel()) {
   if (maxIdleTimeMS !== undefined) options.maxIdleTimeMS = maxIdleTimeMS;
   if (serverSelectionTimeoutMS !== undefined) options.serverSelectionTimeoutMS = serverSelectionTimeoutMS;
   const connectTimeoutMS = positiveInt('MONGO_CONNECT_TIMEOUT_MS') ?? (onVercel ? 10_000 : undefined);
-  const waitQueueTimeoutMS = positiveInt('MONGO_WAIT_QUEUE_TIMEOUT_MS') ?? (onVercel ? 5_000 : undefined);
+  const waitQueueTimeoutMS = positiveInt('MONGO_WAIT_QUEUE_TIMEOUT_MS') ?? (onVercel ? 10_000 : undefined);
   const maxConnecting = positiveInt('MONGO_MAX_CONNECTING');
   if (connectTimeoutMS !== undefined) options.connectTimeoutMS = connectTimeoutMS;
   if (waitQueueTimeoutMS !== undefined) options.waitQueueTimeoutMS = waitQueueTimeoutMS;

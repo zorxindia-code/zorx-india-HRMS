@@ -124,7 +124,7 @@ describe('connection options', () => {
     maxIdleTimeMS: 10_000,
     serverSelectionTimeoutMS: 10_000,
     connectTimeoutMS: 10_000,
-    waitQueueTimeoutMS: 5_000,
+    waitQueueTimeoutMS: 10_000,
     serverMonitoringMode: 'poll',
     autoCreate: false,
   };
@@ -164,7 +164,7 @@ describe('connection options', () => {
     try {
       expect((await conn.db.admin().command({ ping: 1 })).ok).toBe(1);
       const client = conn.getClient();
-      expect(client.options.waitQueueTimeoutMS).toBe(5_000);
+      expect(client.options.waitQueueTimeoutMS).toBe(10_000);
       expect(client.options.serverMonitoringMode).toBe('poll');
     } finally {
       await conn.close();

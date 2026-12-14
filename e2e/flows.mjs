@@ -51,9 +51,10 @@ const ravi = await (await context(b)).newPage();
 // ---------- Authentication ----------
 await step('Invalid password is refused with a message', async () => {
   await login(asha, ACCOUNTS.employee, 'wrong-password-1');
-  await asha.waitForTimeout(1200);
+  // The first request may reach a cold instance (database connect): wait for the message, not a fixed time.
+  const shown = await asha.getByText(/invalid|incorrect/i).first().waitFor({ timeout: 15000 }).then(() => true, () => false);
   expect(asha.url().includes('/login'), 'left the login page');
-  expect(await asha.getByText(/invalid|incorrect/i).count(), 'no error message shown');
+  expect(shown, 'no error message shown');
 }, asha);
 await step('Employee signs in and lands on the employee dashboard', async () => {
   await login(asha, ACCOUNTS.employee);
