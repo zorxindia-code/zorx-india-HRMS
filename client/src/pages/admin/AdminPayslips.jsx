@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ReceiptText, UploadCloud, Eye } from 'lucide-react';
+import { ReceiptText, UploadCloud, Eye, Trash2 } from 'lucide-react';
 import { Card } from '../../components/Card.jsx';
 import { Table } from '../../components/Table.jsx';
 import { EmptyState } from '../../components/EmptyState.jsx';
 import { Select } from '../../components/Input.jsx';
 import { Button } from '../../components/Button.jsx';
 import { ConfirmDialog } from '../../components/ConfirmDialog.jsx';
+import { Modal } from '../../components/Modal.jsx';
 import * as documentService from '../../services/documentService.js';
 import * as employeeService from '../../services/employeeService.js';
 import { formatDateTime } from '../../utils/formatters.js';
@@ -61,6 +62,8 @@ function UploadPayslips() {
   const [formError, setFormError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [replaceTarget, setReplaceTarget] = useState(null); // pending upload awaiting "Replace" confirmation
+  const [deleteTarget, setDeleteTarget] = useState(null); // payslip awaiting "Delete Payslip" confirmation
+  const [deleting, setDeleting] = useState(false);
 
   const [filters, setFilters] = useState({ employeeId: '', year: '', month: '' });
   const [payslips, setPayslips] = useState([]);
@@ -138,6 +141,20 @@ function UploadPayslips() {
     }
   };
 
+  const confirmDelete = async () => {
+    setDeleting(true);
+    try {
+      await documentService.deletePayslip(deleteTarget._id);
+      toast.success('Payslip deleted successfully.');
+      setDeleteTarget(null);
+      load();
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'The payslip could not be deleted. Please try again.'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const columns = [
     {
       key: 'employee',
@@ -157,9 +174,14 @@ function UploadPayslips() {
       key: 'actions',
       header: 'Actions',
       render: (r) => (
-        <Button size="sm" variant="ghost" icon={Eye} onClick={() => open(r)}>
-          Open
-        </Button>
+        <div className="flex gap-1.5">
+          <Button size="sm" variant="ghost" icon={Eye} onClick={() => open(r)}>
+            Open
+          </Button>
+          <Button size="sm" variant="ghost" icon={Trash2} className="text-red-600 hover:bg-red-50" aria-label={`Delete ${payslipPeriodLabel(r.payslipPeriod)} payslip of ${employeeName(r.employeeId)}`} onClick={() => setDeleteTarget(r)}>
+            <span className="hidden sm:inline">Delete</span>
+          </Button>
+        </div>
       ),
     },
   ];
@@ -286,6 +308,42 @@ function UploadPayslips() {
         confirmLabel="Replace"
         variant="danger"
       />
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title="Delete Payslip?"
+        size="sm"
+        footer={
+          <>
+            <Button variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" icon={Trash2} loading={deleting} onClick={confirmDelete}>
+              Delete Payslip
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <>
+            <dl className="space-y-1.5 text-sm mb-4">
+              {[
+                ['Employee', employeeName(deleteTarget.employeeId)],
+                ['Employee ID', deleteTarget.employeeId?.employeeCode || deleteTarget.employeeId?._id || '—'],
+                ['Salary month', payslipPeriodLabel(deleteTarget.payslipPeriod)],
+                ['Reference', deleteTarget.reference || 'Uploaded PDF'],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3 border-b border-slate-100 py-1">
+                  <dt className="text-slate-500">{k}</dt>
+                  <dd className="font-semibold text-slate-900 text-right break-all">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-sm text-slate-700">Are you sure you want to delete this payslip? The employee will no longer be able to view or download it. This action cannot be undone.</p>
+          </>
+        )}
+      </Modal>
     </div>
   );
 }
