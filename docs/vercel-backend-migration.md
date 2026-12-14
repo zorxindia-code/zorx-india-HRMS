@@ -304,3 +304,31 @@ Optionally set `PERF_TOKEN_1` / `PERF_TOKEN_2` to access tokens for authenticate
   - The one risk is the few seconds to minutes Vercel needs to issue the `api.zorxindia.online` certificate after the record points to it. Requests arriving at Vercel in that window can fail TLS.
   - Mitigation: switch at a quiet hour, and roll back by restoring the old record if the certificate does not appear.
 - **Rollback URL:** Render's own `*.onrender.com` address (Render dashboard) stays working throughout, and the old Hostinger `api` record can be restored at any time.
+
+## 13. Staging results (14 Dec 2026)
+
+**Staging setup:**
+- Vercel team ZORX (Pro). The API project `zorx-hrms-api` runs at `https://api-staging.zorxindia.online`: Mumbai `bom1`, Fluid compute, `DEPLOYMENT_ROLE=staging`.
+- The website project `zorx-hrms-web-staging` runs at `https://staging.zorxindia.online`.
+- Both are CLI-deployed (no Git link) and behind a firewall rule allowing only the office network.
+- Database `zorx_ms_staging`, user `hrms-staging` (`readWrite@zorx_ms_staging` only; verified that `zorx_ms` reads and writes are refused).
+
+**Results:**
+- **Browser suite against the deployed stack: 27/27 passed.**
+- **Extra checks, all passed:** concurrent check-ins (12 → exactly 1), mobile check-in, IST date keys, 4 MB upload and byte-exact download, 4 MB + 1 refused with the app message, 4.8 MB refused by the platform (413), multipart overhead 304 bytes, cross-employee download 403, staging token rejected by production.
+- **Latency measured from the office:**
+  - Vercel staging: `/health` 55–67 ms; authenticated database calls 58–75 ms median, of which 6–19 ms is server time.
+  - Render production: `/health` 255–269 ms median (network only; database-backed calls on production cannot be measured without a production sign-in).
+
+**Finding: the free M0 cluster is the capacity limit and is SHARED with production.**
+- **Throughput:** the API sustained about 13–15 requests/s; latency grew with concurrency (10 concurrent: 0.44 s median; 80 concurrent: 5.2 s). That matches M0's limit of 100 operations per second.
+- **Connections:** bursts of 150 concurrent requests made Vercel start many instances. Each held database sockets (pool plus replica-set monitoring). The cluster reached **432/500 connections** and refused new TLS handshakes; staging returned 500s. It took about 11 minutes to drain back to normal.
+- **Production impact:** the live Render API and the cluster stayed up and answered every probe (~40 ms). But a cluster at 500 connections would also refuse the production backend.
+
+**Before cut-over:**
+1. Move staging to its **own free M0** (a separate Atlas project), so staging tests can never use production's connection budget.
+2. Protect production's budget on Vercel:
+   - a per-IP rate-limit rule in the Vercel Firewall (check Pro pricing first);
+   - fewer sockets per instance (driver `serverMonitoringMode: 'poll'`), tested on the separate staging cluster;
+   - or an Atlas tier with more headroom (paid; needs approval).
+3. Real staff traffic is far below these levels: ~19 users, polling once a minute, ≤10 concurrent at the morning peak, which measured fast. The risk is bursts (bots, scripts, retries), not normal use.
