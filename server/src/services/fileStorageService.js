@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import mongoose from 'mongoose';
 import multer from 'multer';
 import { ApiError } from '../utils/ApiError.js';
 import { DOCUMENT_TYPE } from '../utils/constants.js';
@@ -85,7 +86,64 @@ export function assertWithinSizeLimit(documentType, sizeBytes) {
 }
 
 export function absolutePathFor(storedFileName) {
-  return path.join(UPLOADS_DIR, storedFileName);
+  // basename: a stored name is always a plain file name; never resolve outside UPLOADS_DIR.
+  return path.join(UPLOADS_DIR, path.basename(String(storedFileName)));
+}
+
+// ---------------------------------------------------------------------------
+// Employee documents and payslips in MongoDB GridFS — bucket "documents"
+// (collections documents.files / documents.chunks) in the app's own database.
+//  - Uses the app's existing connection; files survive restarts, sleep and deploys.
+//  - Private: GridFS has no URL; the bytes are only reachable through the
+//    authenticated download route, after its ownership / role check.
+//  - A ProfileDocument records `storage`: 'gridfs', or missing = a file on this
+//    server's disk from before GridFS (still served while it exists).
+// ---------------------------------------------------------------------------
+export const DOCUMENT_STORAGE = Object.freeze({ DISK: 'disk', GRIDFS: 'gridfs' });
+export const GRIDFS_BUCKET = 'documents';
+
+let bucketCache = null; // { db, bucket } — one bucket object per connection
+export function documentBucket() {
+  const { db } = mongoose.connection;
+  if (!db) throw new ApiError(503, 'The server is starting up. Please try again in a moment.');
+  if (!bucketCache || bucketCache.db !== db) bucketCache = { db, bucket: new mongoose.mongo.GridFSBucket(db, { bucketName: GRIDFS_BUCKET }) };
+  return bucketCache.bucket;
+}
+
+const isGridFs = (doc) => doc?.storage === DOCUMENT_STORAGE.GRIDFS;
+const gridFsId = (doc) => (mongoose.isValidObjectId(doc?.storedFileName) ? new mongoose.Types.ObjectId(String(doc.storedFileName)) : null);
+
+/**
+ * A readable stream of a stored document's bytes, or null when the file no longer
+ * exists. Callers must authorize the request BEFORE calling this.
+ */
+export async function openStoredDocument(doc) {
+  if (isGridFs(doc)) {
+    const id = gridFsId(doc);
+    if (!id) return null;
+    const bucket = documentBucket();
+    const [found] = await bucket.find({ _id: id }, { limit: 1 }).toArray();
+    return found ? bucket.openDownloadStream(id) : null;
+  }
+  const filePath = absolutePathFor(doc.storedFileName);
+  if (!fs.existsSync(filePath)) return null;
+  return fs.createReadStream(filePath);
+}
+
+/** Removes a stored document's file (GridFS or disk). Never throws; a file already gone is fine. */
+export async function deleteStoredDocument(doc) {
+  if (!doc?.storedFileName) return;
+  if (isGridFs(doc)) {
+    const id = gridFsId(doc);
+    if (!id) return;
+    try {
+      await documentBucket().delete(id);
+    } catch (err) {
+      if (!/FileNotFound|not found/i.test(`${err?.code} ${err?.message}`)) console.error(`[documents] could not delete a stored file: ${err.message}`);
+    }
+    return;
+  }
+  deleteStoredFile(doc.storedFileName);
 }
 
 export function deleteStoredFile(storedFileName) {

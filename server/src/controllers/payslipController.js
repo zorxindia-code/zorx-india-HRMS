@@ -5,13 +5,13 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAudit } from '../services/auditService.js';
-import { deleteStoredFile } from '../services/fileStorageService.js';
+import { deleteStoredFile, deleteStoredDocument } from '../services/fileStorageService.js';
 import { DOCUMENT_TYPE } from '../utils/constants.js';
 
 // Payslips are ProfileDocuments of type PAYSLIP: same private storage and the same
 // owner-or-back-office download route (GET /documents/:id/download). The stored
 // filename is never sent to clients.
-const PUBLIC_FIELDS = '-storedFileName';
+const PUBLIC_FIELDS = '-storedFileName -storage';
 const PERIOD_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 function currentPeriodIST() {
@@ -98,7 +98,7 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
     } else {
       payslip = await ProfileDocument.findOneAndUpdate({ _id: existing._id }, { $set: fileFields }, { new: true });
       kept = true;
-      deleteStoredFile(existing.storedFileName);
+      await deleteStoredDocument(existing); // the replaced file, from wherever it was stored
     }
 
     const name = `${employee.firstName} ${employee.lastName || ''}`.trim();
@@ -112,6 +112,7 @@ export const uploadPayslip = asyncHandler(async (req, res) => {
 
     const data = payslip.toObject();
     delete data.storedFileName;
+    delete data.storage;
     sendSuccess(res, { statusCode: existing ? 200 : 201, message: existing ? 'Payslip replaced.' : 'Payslip uploaded.', data });
   } catch (err) {
     if (!kept) deleteStoredFile(req.file.filename);

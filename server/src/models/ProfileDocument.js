@@ -7,7 +7,10 @@ const profileDocumentSchema = new mongoose.Schema(
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     documentType: { type: String, enum: Object.values(DOCUMENT_TYPE), required: true },
     originalFileName: { type: String, required: true },
-    // Filename on disk under the private uploads directory — never exposed directly to clients.
+    // Where the file is kept: 'gridfs' (MongoDB GridFS bucket "documents") or 'disk'
+    // (server uploads directory). Missing = 'disk' — every record created before GridFS.
+    storage: { type: String, enum: ['disk', 'gridfs'] },
+    // GridFS file id, or the file name on disk — never a public URL, never sent to clients.
     storedFileName: { type: String, required: true },
     mimeType: { type: String, required: true },
     sizeBytes: { type: Number, required: true },
@@ -19,7 +22,17 @@ const profileDocumentSchema = new mongoose.Schema(
     // built on startup); payslip lookups are always scoped to one employee.
     payslipPeriod: { type: String, default: null },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    // Where and under which name a file is stored is internal: never sent to clients.
+    toJSON: {
+      transform: (doc, ret) => {
+        delete ret.storedFileName;
+        delete ret.storage;
+        return ret;
+      },
+    },
+  }
 );
 
 profileDocumentSchema.index({ employeeId: 1, createdAt: -1 });
