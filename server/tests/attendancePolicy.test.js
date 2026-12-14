@@ -65,7 +65,7 @@ describe('attendance policy: boundary table (pure)', () => {
     expect(combineStatus({ arrival: 'ON_TIME', checkout: 'EARLY_CHECKOUT' })).toBe('LATE');
     expect(combineStatus({ arrival: 'LATE', checkout: 'HALF_DAY' })).toBe('HALF_DAY');
     expect(combineStatus({ arrival: 'HALF_DAY', checkout: 'NORMAL' })).toBe('HALF_DAY');
-    expect(combineStatus({ arrival: 'AFTER_CUTOFF', checkout: 'NORMAL', legacyStatus: 'LATE' })).toBe('LATE');
+    expect(combineStatus({ arrival: 'AFTER_CUTOFF', checkout: 'NORMAL' })).toBe('HALF_DAY'); // after 13:30: half day, never absent
   });
 
   test('scheduled check-out: effective-dated override, then personal end time, then office', () => {
@@ -134,6 +134,17 @@ afterEach(() => jest.useRealTimers());
 
 const enable = (from = '2026-12-15') => OfficeSettings.updateOne({}, { $set: { 'attendancePolicy.enabled': true, 'attendancePolicy.effectiveFrom': new Date(`${from}T00:00:00Z`) } });
 
+describe('approved policy (14 Dec 2026): examples', () => {
+  test.each([['09:35', 0], ['09:36', 1], ['09:45', 10], ['10:00', 25]])('late from 09:35: %s → %i min', (t, m) => {
+    expect(classifyArrival(min(t), P, '09:30').lateMinutes).toBe(m);
+  });
+  test('approved defaults: 17:00 exactly is early check-out; late counted from 09:35', () => {
+    expect(P.boundaryAtHalfDayCheckout).toBe('EARLY_CHECKOUT');
+    expect(P.lateCountFrom).toBe('GRACE_END');
+    expect(classifyCheckout(min('17:59'), P, '18:00')).toEqual({ checkout: 'EARLY_CHECKOUT', earlyCheckoutMinutes: 1 });
+  });
+});
+
 describe('attendance policy: real punches', () => {
   test('inactive by default: the original rule applies (late after grace, half day by worked hours)', async () => {
     await person('a@zorx.test');
@@ -187,6 +198,23 @@ describe('attendance policy: real punches', () => {
     await enable();
     await person('s@zorx.test', { checkoutOverrides: [{ time: '17:20', effectiveFrom: new Date('2026-12-15T00:00:00Z') }] });
     expect(await day('s@zorx.test', '2026-12-16', '09:50', '17:25')).toMatchObject({ status: 'LATE', lateMinutes: 15, earlyCheckoutMinutes: 0 });
+  });
+
+  test('check-in after 13:30 is HALF_DAY at check-in and stays HALF_DAY after a normal check-out', async () => {
+    await enable();
+    await person('a@zorx.test');
+    const rec = await day('a@zorx.test', '2026-12-16', '13:31', '18:30');
+    expect(rec).toMatchObject({ status: 'HALF_DAY', arrivalClass: 'AFTER_CUTOFF', checkoutClass: 'NORMAL', lateMinutes: 236 });
+  });
+
+  test('overtime is identical with the policy on and off (unchanged rule)', async () => {
+    await person('a@zorx.test');
+    const off = await day('a@zorx.test', '2026-12-16', '09:30', '19:45');
+    await Attendance.deleteMany({});
+    await enable();
+    const on = await day('a@zorx.test', '2026-12-16', '09:30', '19:45');
+    expect(on.overtimeMinutes).toBe(off.overtimeMinutes);
+    expect(on.overtimeMinutes).toBeGreaterThan(0);
   });
 
   test('the day before the effective date keeps the original rule', async () => {
