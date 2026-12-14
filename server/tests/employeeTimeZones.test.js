@@ -13,8 +13,8 @@ const other = { _id: '64b000000000000000000000', firstName: 'Asha', lastName: 'K
 const cell = (cal) => cal.weeks.flat().find((c) => c?.dateKey === '2026-11-07');
 const today = ist('2026-11-20', '12:00:00');
 
-test('only Rifan is shown in Dubai time; everyone else keeps India time', () => {
-  expect(EMPLOYEE_DISPLAY_TIME_ZONES).toEqual({ [RIFAN]: 'Asia/Dubai' });
+test('only the UAE office (Rifan, Nidal) is shown in Dubai time; everyone else keeps India time', () => {
+  expect(EMPLOYEE_DISPLAY_TIME_ZONES).toEqual({ [RIFAN]: 'Asia/Dubai', '6b20078451cae0be11eaf4ac': 'Asia/Dubai' });
   expect(displayTimeZoneFor(RIFAN, TZ)).toBe('Asia/Dubai');
   expect(displayTimeZoneFor({ _id: RIFAN }, TZ)).toBe('Asia/Dubai');
   expect(displayTimeZoneFor(other._id, TZ)).toBe(TZ);
