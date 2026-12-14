@@ -318,13 +318,19 @@ async function accruedBalance(type, employee, referenceDate) {
 export async function getLeaveSummary(employee, referenceDate = new Date()) {
   const { start, label } = monthWindow(referenceDate);
   const eligibleFrom = getSickLeaveEligibleFrom(employee.joiningDate);
-  const lop = { allowance: null, used: await countMonthlyLeaveDays(employee._id, LEAVE_TYPE.LOP, start) };
+  // Three independent reads, in parallel (one database round trip instead of three).
+  const [lopUsed, casual, sick] = await Promise.all([
+    countMonthlyLeaveDays(employee._id, LEAVE_TYPE.LOP, start),
+    accruedBalance(LEAVE_TYPE.CASUAL, employee, referenceDate),
+    accruedBalance(LEAVE_TYPE.SICK, employee, referenceDate),
+  ]);
+  const lop = { allowance: null, used: lopUsed };
   return {
     month: label,
     types: {
-      [LEAVE_TYPE.CASUAL]: await accruedBalance(LEAVE_TYPE.CASUAL, employee, referenceDate),
+      [LEAVE_TYPE.CASUAL]: casual,
       [LEAVE_TYPE.SICK]: {
-        ...(await accruedBalance(LEAVE_TYPE.SICK, employee, referenceDate)),
+        ...sick,
         eligibleFrom,
         eligibleNow: Boolean(eligibleFrom) && new Date(referenceDate) >= eligibleFrom,
       },

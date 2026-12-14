@@ -15,6 +15,19 @@ describe('CORS policy configuration', () => {
     expect(res.headers['access-control-allow-credentials']).toBe('true');
   });
 
+  test('preflights may be reused by the browser for 2 hours (one India ↔ US round trip saved per call)', async () => {
+    const res = await request(app)
+      .options('/api/attendance/me/today')
+      .set('Origin', 'https://www.zorxindia.online')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'authorization');
+    expect(res.status).toBe(204);
+    expect(res.headers['access-control-max-age']).toBe('7200');
+    // A disallowed origin still gets no CORS grant (max-age changes nothing about who is allowed).
+    const evil = await request(app).options('/api/attendance/me/today').set('Origin', 'https://evil.example').set('Access-Control-Request-Method', 'GET');
+    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
   test('handles OPTIONS preflight for https://zorxindia.online correctly', async () => {
     const res = await request(app)
       .options('/api/auth/login')

@@ -4,7 +4,8 @@
  * Mumbai ≈ 230 ms) just to re-read the same account it read a moment ago.
  *
  * Safety:
- *  - TTL is a few seconds (PRINCIPAL_CACHE_MS, default 15 s; 0 = off).
+ *  - TTL is short (PRINCIPAL_CACHE_MS, default 90 s; 0 = off). 90 s rather than 15 s
+ *    so the app's once-a-minute refreshes and page changes reuse it (2026-12 perf work).
  *  - ANY write to a User or Employee through Mongoose (save, update*, delete*,
  *    insertMany, bulkWrite — hooks in models/User.js and models/Employee.js)
  *    clears the whole cache at once, so a deactivation, role or permission
@@ -15,7 +16,7 @@
  *  The only staleness is a change made OUTSIDE the app (database console,
  *  scripts), visible within PRINCIPAL_CACHE_MS. One Render instance = one cache.
  */
-const DEFAULT_TTL_MS = 15_000;
+const DEFAULT_TTL_MS = 90_000;
 const MAX_ENTRIES = 500;
 
 const ttlMs = () => {

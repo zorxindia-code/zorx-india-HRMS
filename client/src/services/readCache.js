@@ -20,6 +20,11 @@ const STORAGE_KEY = 'zorx_read_cache_v1';
 let owner = null;
 let entries = new Map(); // key -> { at, data }
 const inFlight = new Map(); // key -> Promise
+// Stale-while-revalidate snapshots: the last server answer per (owner, name, params),
+// shown instantly when a page is opened again while the page fetches fresh data anyway.
+// MEMORY ONLY (never sessionStorage), cleared with the owner, bounded.
+let snapshots = new Map(); // key -> data
+const MAX_SNAPSHOTS = 60;
 
 function storage() {
   try {
@@ -55,6 +60,7 @@ function restore(nextOwner) {
 export function setCacheOwner(nextOwner) {
   if (nextOwner === owner) return;
   entries = new Map();
+  snapshots = new Map();
   inFlight.clear();
   owner = nextOwner || null;
   if (owner) restore(owner);
@@ -63,6 +69,7 @@ export function setCacheOwner(nextOwner) {
 
 export function clearReadCache() {
   entries = new Map();
+  snapshots = new Map();
   inFlight.clear();
   persist();
 }
@@ -95,9 +102,30 @@ export function cachedRead(name, params, fetcher, { ttlMs = READ_CACHE_TTL_MS, n
   return p;
 }
 
+/**
+ * Stale-while-revalidate (pages that always fetch fresh data on open):
+ *  - rememberRead: a service stores the server's latest answer for this signed-in user;
+ *  - peekRead: a page shows that answer instantly while its own fresh request runs.
+ * Never used for today's attendance, check-in/out, payroll, documents, or anything that
+ * decides what a user may do — those pages wait for the server every time.
+ */
+export function rememberRead(name, params, data) {
+  if (!owner) return;
+  const key = keyOf(name, params);
+  snapshots.delete(key);
+  snapshots.set(key, data);
+  if (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value);
+}
+
+export function peekRead(name, params) {
+  if (!owner) return undefined;
+  return snapshots.get(keyOf(name, params));
+}
+
 /** Drops every cached query of `name` (after a create / update / delete). */
 export function invalidateRead(name) {
   const prefix = `${owner}|${name}|`;
+  for (const k of [...snapshots.keys()]) if (k.startsWith(prefix)) snapshots.delete(k);
   for (const k of [...entries.keys()]) if (k.startsWith(prefix)) entries.delete(k);
   for (const k of [...inFlight.keys()]) if (k.startsWith(prefix)) inFlight.delete(k);
   persist();

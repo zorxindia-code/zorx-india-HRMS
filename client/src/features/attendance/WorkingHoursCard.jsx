@@ -8,7 +8,8 @@ export function WorkingHoursCard({ data }) {
   const { loading, uiState, workedMinutes, requiredMinutes, remainingMinutes, overtimeMinutes, progressPercent, breakRemainingMinutes, maxBreakMinutes } = data;
 
   if (loading) {
-    return <Card className="h-full min-h-[320px] animate-pulse" />;
+    // Loaded height: 384 px when stacked under the punch station, the row height beside it.
+    return <Card className="h-full min-h-[384px] animate-pulse" />;
   }
 
   const notStarted = uiState === ATTENDANCE_UI_STATE.NOT_CHECKED_IN;

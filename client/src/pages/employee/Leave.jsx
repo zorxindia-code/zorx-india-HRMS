@@ -6,6 +6,7 @@ import { LeaveCalendar } from '../../features/leave/LeaveCalendar.jsx';
 import { LeaveRequestModal } from '../../features/leave/LeaveRequestModal.jsx';
 import { LeaveDetailModal } from '../../features/leave/LeaveDetailModal.jsx';
 import * as leaveService from '../../services/leaveService.js';
+import { peekRead } from '../../services/readCache.js';
 import { formatDate } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
@@ -19,9 +20,10 @@ const LEAVE_TYPE_ORDER = ['CASUAL', 'SICK', 'LOP'];
 export function Leave() {
   const toast = useToast();
   const mobile = useMobileShell();
-  const [leaves, setLeaves] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Opened again: last leaves and balances show at once; fresh ones always load (readCache snapshot).
+  const [leaves, setLeaves] = useState(() => peekRead('leaves/me', null)?.leaves ?? []);
+  const [summary, setSummary] = useState(() => peekRead('leaves/me', null)?.summary ?? null);
+  const [loading, setLoading] = useState(() => peekRead('leaves/me', null) === undefined);
   const [requestDate, setRequestDate] = useState(null);
   const [requestSession, setRequestSession] = useState(null); // preset when booking the other half of a date
   const [detailLeave, setDetailLeave] = useState(null);
@@ -29,7 +31,6 @@ export function Leave() {
   const [cancelling, setCancelling] = useState(false);
 
   const load = () => {
-    setLoading(true);
     leaveService
       .getMyLeaves()
       .then((data) => {

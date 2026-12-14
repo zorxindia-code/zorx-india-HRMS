@@ -125,12 +125,15 @@ export const getMyLeaves = asyncHandler(async (req, res) => {
   const employeeId = requireEmployee(req);
   // Read-only for everyone (including the virtual test account, whose
   // reserved id simply matches no leaves) — nothing is created here.
-  const leaves = req.user.isVirtualTestUser
-    ? []
-    : await Leave.find({ employeeId })
-        .populate('supportingDocumentId', 'documentType originalFileName mimeType')
-        .sort({ createdAt: -1 });
-  const summary = await getLeaveSummary(req.user.employeeId);
+  // The list and the balance summary are independent: read them in parallel.
+  const [leaves, summary] = await Promise.all([
+    req.user.isVirtualTestUser
+      ? []
+      : Leave.find({ employeeId })
+          .populate('supportingDocumentId', 'documentType originalFileName mimeType')
+          .sort({ createdAt: -1 }),
+    getLeaveSummary(req.user.employeeId),
+  ]);
   sendSuccess(res, { data: { leaves, summary } });
 });
 

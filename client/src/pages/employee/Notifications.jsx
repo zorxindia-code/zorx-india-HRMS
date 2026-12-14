@@ -4,6 +4,7 @@ import { Card, CardHeader } from '../../components/Card.jsx';
 import { EmptyState } from '../../components/EmptyState.jsx';
 import { Button } from '../../components/Button.jsx';
 import * as notificationService from '../../services/notificationService.js';
+import { peekRead } from '../../services/readCache.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
@@ -12,11 +13,11 @@ import { useNavigate } from 'react-router-dom';
 export function Notifications() {
   const toast = useToast();
   const navigate = useNavigate();
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
+  // Opened again: the last list shows at once while fresh data loads (readCache snapshot).
+  const [notifications, setNotifications] = useState(() => peekRead('notifications', { limit: 50 })?.data ?? []);
+  const [loading, setLoading] = useState(() => peekRead('notifications', { limit: 50 }) === undefined);
 
   const load = () => {
-    setLoading(true);
     notificationService
       .listNotifications({ limit: 50 })
       .then((res) => setNotifications(res.data))

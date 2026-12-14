@@ -1,7 +1,9 @@
 import { apiClient } from './apiClient.js';
+import { rememberRead, invalidateRead } from './readCache.js';
 
 export async function listEmployees(params = {}) {
   const { data } = await apiClient.get('/employees', { params });
+  rememberRead('employees', params, data);
   return data;
 }
 
@@ -12,26 +14,31 @@ export async function getEmployee(id) {
 
 export async function createEmployee(payload) {
   const { data } = await apiClient.post('/employees', payload);
+  invalidateRead('employees');
   return data.data;
 }
 
 export async function updateEmployee(id, payload) {
   const { data } = await apiClient.patch(`/employees/${id}`, payload);
+  invalidateRead('employees');
   return data.data;
 }
 
 export async function updateEmployeeStatus(id, status) {
   const { data } = await apiClient.patch(`/employees/${id}/status`, { status });
+  invalidateRead('employees');
   return data.data;
 }
 
 export async function approveUserAccount(id) {
   const { data } = await apiClient.patch(`/employees/${id}/approve-account`);
+  invalidateRead('employees');
   return data.data;
 }
 
 export async function rejectUserAccount(id) {
   const { data } = await apiClient.patch(`/employees/${id}/reject-account`);
+  invalidateRead('employees');
   return data.data;
 }
 
@@ -46,10 +53,12 @@ export async function uploadProfilePicture(id, file) {
 
 export async function getMyProfile() {
   const { data } = await apiClient.get('/employees/me/profile');
+  rememberRead('employees/me/profile', null, data.data);
   return data.data;
 }
 
 export async function updateMyProfile(payload) {
   const { data } = await apiClient.patch('/employees/me/profile', payload);
+  invalidateRead('employees/me/profile');
   return data.data;
 }

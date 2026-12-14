@@ -50,6 +50,11 @@ export function createApp({ dbReady = null } = {}) {
       // Lets the browser read export filenames (reports CSV/PDF) across origins.
       exposedHeaders: ['Content-Disposition', 'X-Request-Id', 'Server-Timing'],
       optionsSuccessStatus: 204,
+      // The web app (www) calls the API (api) cross-origin with an Authorization
+      // header, so the browser sends a preflight OPTIONS before each request. Without
+      // Access-Control-Max-Age Chrome reuses a preflight for only 5 s, so most calls
+      // paid a second India ↔ Render US round trip (~250 ms). 2 h = Chrome's maximum.
+      maxAge: 7200,
     })
   );
   // API responses are private, live data (attendance, leave balances…): never

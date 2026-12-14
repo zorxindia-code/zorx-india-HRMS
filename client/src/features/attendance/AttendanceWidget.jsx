@@ -62,7 +62,9 @@ export function AttendanceWidget({ data }) {
   };
 
   if (loading) {
-    return <Card className="h-full min-h-[360px] animate-pulse bg-slate-100" />;
+    // Same height as the loaded card (501–541 px measured, 1366/1100/820 px wide), so the
+    // content below does not jump when today's attendance arrives (CLS was 0.33–0.44).
+    return <Card className="h-full min-h-[510px] animate-pulse bg-slate-100" />;
   }
 
   const transientBanner = (() => {

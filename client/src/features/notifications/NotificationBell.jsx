@@ -6,6 +6,7 @@ import * as notificationService from '../../services/notificationService.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { EmptyState } from '../../components/EmptyState.jsx';
 import { afterAttendance } from '../attendance/attendanceBoot.js';
+import { startVisiblePolling } from '../../utils/visiblePolling.js';
 
 export function NotificationBell() {
   const navigate = useNavigate();
@@ -24,16 +25,17 @@ export function NotificationBell() {
 
   useEffect(() => {
     let alive = true;
-    let interval = null;
-    // After today's attendance has loaded on a dashboard (attendance-first), then every minute.
+    let stop = null;
+    // After today's attendance has loaded on a dashboard (attendance-first), then every
+    // minute — only while the tab is visible (catches up at once when it is shown again).
     afterAttendance().then(() => {
       if (!alive) return;
       load();
-      interval = setInterval(load, 60000);
+      stop = startVisiblePolling(load, 60000);
     });
     return () => {
       alive = false;
-      clearInterval(interval);
+      stop?.();
     };
   }, [load]);
 
