@@ -3,16 +3,17 @@
 
 /** Cell background per day status (Present = the normal calendar background). */
 export const STATUS_TONE = Object.freeze({
-  LATE: 'bg-yellow-100',
+  PRESENT: 'bg-emerald-100',
+  LATE: 'bg-amber-100',
   HALF_DAY: 'bg-orange-200',
-  SICK_LEAVE: 'bg-slate-200',
-  CASUAL_LEAVE: 'bg-purple-200',
   ABSENT: 'bg-red-200',
-  LOP_LEAVE: 'bg-sky-100',
-  OTHER_LEAVE: 'bg-sky-100',
-  PRESENT: 'bg-white',
-  HOLIDAY: 'bg-emerald-50',
-  WEEKLY_OFF: 'bg-slate-50',
+  // Approved leave: the blue family (type in the label).
+  SICK_LEAVE: 'bg-blue-100',
+  CASUAL_LEAVE: 'bg-sky-100',
+  LOP_LEAVE: 'bg-indigo-100',
+  OTHER_LEAVE: 'bg-blue-50',
+  HOLIDAY: 'bg-purple-100',
+  WEEKLY_OFF: 'bg-slate-100',
   TODAY: 'bg-white',
   UPCOMING: 'bg-white',
   NOT_EMPLOYED: 'bg-white',
@@ -20,16 +21,16 @@ export const STATUS_TONE = Object.freeze({
 
 /** Text colour of the status line, readable on its background. */
 export const STATUS_TEXT = Object.freeze({
-  LATE: 'text-yellow-900',
+  PRESENT: 'text-emerald-900',
+  LATE: 'text-amber-900',
   HALF_DAY: 'text-orange-900',
-  SICK_LEAVE: 'text-slate-800',
-  CASUAL_LEAVE: 'text-purple-900',
   ABSENT: 'text-red-900',
-  LOP_LEAVE: 'text-sky-900',
-  OTHER_LEAVE: 'text-sky-900',
-  PRESENT: 'text-brand-800',
-  HOLIDAY: 'text-emerald-800',
-  WEEKLY_OFF: 'text-slate-400',
+  SICK_LEAVE: 'text-blue-900',
+  CASUAL_LEAVE: 'text-sky-900',
+  LOP_LEAVE: 'text-indigo-900',
+  OTHER_LEAVE: 'text-blue-900',
+  HOLIDAY: 'text-purple-900',
+  WEEKLY_OFF: 'text-slate-500',
   TODAY: 'text-slate-400',
   UPCOMING: 'text-slate-400',
   NOT_EMPLOYED: 'text-slate-400',
@@ -39,13 +40,13 @@ export const toneFor = (status) => STATUS_TONE[status] || 'bg-white';
 
 /** The legend, in the order HR reads it; swatches use the same classes as the cells. */
 export const LEGEND = Object.freeze([
-  { status: 'LATE', label: 'Late' },
+  { status: 'PRESENT', label: 'Present' },
+  { status: 'LATE', label: 'Late / Early checkout' },
   { status: 'HALF_DAY', label: 'Half Day' },
-  { status: 'SICK_LEAVE', label: 'Sick Leave' },
-  { status: 'CASUAL_LEAVE', label: 'Casual Leave' },
   { status: 'ABSENT', label: 'Absent' },
-  { status: 'LOP_LEAVE', label: 'LoP' },
+  { status: 'CASUAL_LEAVE', label: 'Approved leave' },
   { status: 'HOLIDAY', label: 'Holiday' },
+  { status: 'WEEKLY_OFF', label: 'Weekly off' },
 ]);
 
 /** Short monthly summary line: "Present 18 · Late 2 · Absent 1 …" (only non-zero, working statuses). */

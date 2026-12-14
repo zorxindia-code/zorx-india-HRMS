@@ -10,6 +10,7 @@ import { useToast } from '../../hooks/useToast.js';
 import { currentPayslipPeriod } from '../payslips/payslipFormat.js';
 import { useEmployeeOptions } from './useEmployeeOptions.js';
 import { AttendanceCalendar } from './AttendanceCalendar.jsx';
+import { DayDetails, MonthTotals } from './DayDetails.jsx';
 import { LEGEND, toneFor, summaryItems } from './attendanceCalendarFormat.js';
 
 /** "2026-10" → { from: "2026-10-01", to: "2026-10-31" } for the existing CSV export. */
@@ -29,6 +30,7 @@ export function AttendanceCalendarReport() {
   const toast = useToast();
   const [search, setSearch] = useState('');
   const [employeeId, setEmployeeId] = useState('');
+  const [selected, setSelected] = useState(null);
   const [month, setMonth] = useState(() => currentPayslipPeriod());
   const [calendar, setCalendar] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -38,6 +40,7 @@ export function AttendanceCalendarReport() {
   const requestId = useRef(0);
 
   useEffect(() => {
+    setSelected(null); // a different employee or month: close the day details
     if (!employeeId || !/^\d{4}-\d{2}$/.test(month)) {
       setCalendar(null);
       return;
@@ -109,8 +112,8 @@ export function AttendanceCalendarReport() {
         <li className="flex items-center gap-1.5">
           <Clock size={14} className="text-brand-800" aria-hidden="true" /> Overtime
         </li>
-        <li className="flex items-center gap-1.5 text-slate-400">
-          <span className="w-3.5 h-3.5 rounded border border-slate-300 bg-white" aria-hidden="true" /> Present / no colour
+        <li className="flex items-center gap-1.5 text-slate-500">
+          <span className="w-3.5 h-3.5 rounded border border-dashed border-slate-400 bg-white" aria-hidden="true" /> Incomplete (no check-out)
         </li>
       </ul>
 
@@ -143,7 +146,9 @@ export function AttendanceCalendarReport() {
                 <AlertTriangle size={14} aria-hidden="true" /> {conflicts} day{conflicts > 1 ? 's have' : ' has'} attendance on a full-day approved leave — shown as leave; please review.
               </p>
             )}
-            <AttendanceCalendar calendar={calendar} />
+            <MonthTotals totals={calendar.totals} />
+            <AttendanceCalendar calendar={calendar} selectedKey={selected?.dateKey} onSelect={setSelected} />
+            {selected && <DayDetails cell={selected} onClose={() => setSelected(null)} />}
             <p className="mt-3 text-xs text-slate-400">
               Absent = a finished working day (Sunday is the weekly off) with no check-in and no approved leave; pending leave requests don&apos;t count. Overtime clock: finalized overtime only
               (check-out after 7:00 PM counts from 6:00 PM, company time; employee-specific times where HR set them).

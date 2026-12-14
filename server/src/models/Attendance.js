@@ -50,6 +50,16 @@ const attendanceSchema = new mongoose.Schema(
     },
     lateMinutes: { type: Number, default: 0 },
     overtimeMinutes: { type: Number, default: 0 },
+    // Set only on days the approved attendance policy applies to (attendancePolicyService);
+    // records from before it keep their original values and are never recalculated.
+    arrivalClass: { type: String, default: undefined }, // ON_TIME | LATE | HALF_DAY | AFTER_CUTOFF
+    lateArrival: { type: Boolean, default: undefined },
+    checkoutClass: { type: String, default: undefined }, // NORMAL | EARLY_CHECKOUT | HALF_DAY
+    earlyCheckout: { type: Boolean, default: undefined },
+    earlyCheckoutMinutes: { type: Number, default: undefined },
+    scheduledCheckout: { type: String, default: undefined }, // HH:mm that applied that day
+    scheduledCheckoutSource: { type: String, default: undefined }, // override | employee | office
+    policyVersion: { type: String, default: undefined },
     // Optional with no default so records created before this field existed
     // are left untouched; a missing value means OFFICE.
     attendanceMode: { type: String, enum: Object.values(ATTENDANCE_MODE) },

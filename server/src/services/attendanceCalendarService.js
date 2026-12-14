@@ -13,6 +13,7 @@ import { env } from '../config/env.js';
 import { overtimeForRecord } from './overtimeService.js';
 import { buildMonthGrid, dayKeyOf, employeeDisplayName, formatClockTime, formatOvertime } from './salaryReportService.js';
 import { LEAVE_DURATION, LEAVE_STATUS, LEAVE_TYPE } from '../utils/constants.js';
+import { formatDuration } from './attendancePolicyService.js';
 import { displayTimeZoneFor, timeZoneLabel } from '../config/employeeTimeZones.js';
 
 // Weekly off. No setting exists in the app; Sunday is the only day nobody has
@@ -105,11 +106,21 @@ export function buildAttendanceCalendar({ range, employee, records = [], leaves 
   const joiningKey = employee?.joiningDate ? keyOf(employee.joiningDate) : null;
   const summary = {};
   let totalOvertimeMinutes = 0;
+  // Monthly totals from the stored values only (the attendance policy wrote them at
+  // check-in/out; older days have late minutes but no early check-out figure).
+  const totals = { workingDays: 0, workedMinutes: 0, lateMinutes: 0, earlyCheckoutMinutes: 0, leaveDays: 0, incompleteDays: 0 };
+  const LEAVE_DAY_STATUSES = new Set([DAY_STATUS.SICK_LEAVE, DAY_STATUS.CASUAL_LEAVE, DAY_STATUS.LOP_LEAVE, DAY_STATUS.OTHER_LEAVE]);
   const weeks = buildMonthGrid(range, { holidays }, ({ day, dateKey, weekday, isSunday, holiday }) => {
     const record = byDay.get(dateKey);
     const day_ = classifyDay({ dateKey, weekday, holiday, record, leaves, joiningKey, todayKey });
     summary[day_.status] = (summary[day_.status] || 0) + 1;
     const cell = { day, dateKey, isSunday, holiday, ...day_, label: DAY_LABEL[day_.status] };
+    if (![DAY_STATUS.HOLIDAY, DAY_STATUS.WEEKLY_OFF, DAY_STATUS.NOT_EMPLOYED, DAY_STATUS.UPCOMING].includes(day_.status)) totals.workingDays += 1;
+    if (LEAVE_DAY_STATUSES.has(day_.status)) totals.leaveDays += day_.leaveHalfDay ? 0.5 : 1;
+    const approvedLeave = leaves.find((l) => l.status === LEAVE_STATUS.APPROVED && covers(l, dateKey));
+    if (approvedLeave) {
+      cell.leave = { type: approvedLeave.leaveType, duration: approvedLeave.duration, halfDaySession: approvedLeave.halfDaySession || null };
+    }
     if (record?.checkIn?.timestamp) {
       // Finalized overtime only: null without a recorded check-out (never a live estimate).
       const overtimeMinutes = overtimeForRecord(record, employee, officeSettings, timeZone);
@@ -122,7 +133,25 @@ export function buildAttendanceCalendar({ range, employee, records = [], leaves 
         hasOvertime: overtimeMinutes > 0,
         onsite: record.attendanceMode === 'ONSITE',
         wfh: record.attendanceMode === 'WFH',
+        workedMinutes: record.totalWorkingMinutes || 0,
+        worked: formatDuration(record.totalWorkingMinutes || 0),
+        lateMinutes: record.lateMinutes || 0,
+        late: formatDuration(record.lateMinutes || 0),
+        earlyCheckout: Boolean(record.earlyCheckout && record.checkoutClass === 'EARLY_CHECKOUT'),
+        earlyCheckoutMinutes: record.earlyCheckoutMinutes || 0,
+        earlyCheckoutDuration: formatDuration(record.earlyCheckoutMinutes || 0),
+        // Checked in on a finished day but never checked out.
+        incomplete: !record.checkOut?.timestamp && dateKey < todayKey,
+        policy: record.policyVersion
+          ? { version: record.policyVersion, scheduledCheckout: record.scheduledCheckout || null, source: record.scheduledCheckoutSource || null }
+          : null,
       });
+      if (cell.earlyCheckout) cell.label = `${cell.label} · Early checkout`;
+      if (cell.incomplete) cell.label = `${cell.label} · Incomplete`;
+      totals.workedMinutes += cell.workedMinutes;
+      totals.lateMinutes += cell.lateMinutes;
+      totals.earlyCheckoutMinutes += cell.earlyCheckoutMinutes;
+      if (cell.incomplete) totals.incompleteDays += 1;
     }
     return cell;
   });
@@ -137,5 +166,26 @@ export function buildAttendanceCalendar({ range, employee, records = [], leaves 
     summary,
     totalOvertimeMinutes,
     totalOvertime: formatOvertime(totalOvertimeMinutes),
+    totals: {
+      workingDays: totals.workingDays,
+      presentDays: summary.PRESENT || 0,
+      lateDays: summary.LATE || 0,
+      absentDays: summary.ABSENT || 0,
+      halfDays: summary.HALF_DAY || 0,
+      leaveDays: totals.leaveDays,
+      holidays: summary.HOLIDAY || 0,
+      weeklyOffs: summary.WEEKLY_OFF || 0,
+      incompleteDays: totals.incompleteDays,
+      workedMinutes: totals.workedMinutes,
+      worked: formatDuration(totals.workedMinutes),
+      lateMinutes: totals.lateMinutes,
+      late: formatDuration(totals.lateMinutes),
+      earlyCheckoutMinutes: totals.earlyCheckoutMinutes,
+      earlyCheckout: formatDuration(totals.earlyCheckoutMinutes),
+      lostMinutes: totals.lateMinutes + totals.earlyCheckoutMinutes, // late + early check-out; never offset by overtime
+      lost: formatDuration(totals.lateMinutes + totals.earlyCheckoutMinutes),
+      overtimeMinutes: totalOvertimeMinutes,
+      overtime: formatDuration(totalOvertimeMinutes),
+    },
   };
 }

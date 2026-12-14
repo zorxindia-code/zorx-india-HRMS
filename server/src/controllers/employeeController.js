@@ -1,3 +1,5 @@
+import { getStartOfDayUTC } from '../utils/dateUtils.js';
+import { OfficeSettings } from '../models/OfficeSettings.js';
 import mongoose from 'mongoose';
 import { revokeAllSessions } from '../services/authSessionService.js';
 import { Employee } from '../models/Employee.js';
@@ -452,4 +454,51 @@ export const updateMyProfile = asyncHandler(async (req, res) => {
   }
   if (!employee) throw ApiError.notFound('Employee profile not found.');
   sendSuccess(res, { message: 'Profile updated successfully.', data: employee });
+});
+
+/**
+ * POST /employees/:id/checkout-overrides — HR/Super Admin. Adds an approved personal
+ * check-out time from a date (today or later: never retroactive). Any open-ended earlier
+ * override is closed the day before. Used only by the attendance policy, never overtime.
+ */
+export const addCheckoutOverride = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw ApiError.notFound('Employee not found.');
+  const settings = await OfficeSettings.getSingleton();
+  const todayKey = getStartOfDayUTC(new Date(), settings.timezone);
+  const from = new Date(`${req.body.effectiveFrom}T00:00:00Z`);
+  if (from.getTime() < todayKey.getTime()) throw ApiError.badRequest('The effective date cannot be in the past.');
+  const to = req.body.effectiveTo ? new Date(`${req.body.effectiveTo}T00:00:00Z`) : null;
+  const employee = await Employee.findById(req.params.id);
+  if (!employee) throw ApiError.notFound('Employee not found.');
+  const dayBefore = new Date(from.getTime() - 86400000);
+  for (const o of employee.checkoutOverrides) {
+    if (!o.effectiveTo && o.effectiveFrom < from) o.effectiveTo = dayBefore;
+    else if (o.effectiveFrom >= from) throw ApiError.conflict('An override already starts on or after that date. Remove it first.');
+  }
+  employee.checkoutOverrides.push({ time: req.body.time, effectiveFrom: from, effectiveTo: to, note: req.body.note || '', setBy: req.user._id });
+  await employee.save();
+  await recordAudit({
+    actorId: req.user._id,
+    action: 'EMPLOYEE_CHECKOUT_OVERRIDE_SET',
+    targetType: 'Employee',
+    targetId: employee._id,
+    description: `Scheduled check-out ${req.body.time} from ${req.body.effectiveFrom}${req.body.effectiveTo ? ` to ${req.body.effectiveTo}` : ''} for ${employee.firstName} ${employee.lastName} (${employee.employeeCode})`,
+  });
+  sendSuccess(res, { message: 'Check-out time saved.', data: employee.checkoutOverrides });
+});
+
+/** DELETE /employees/:id/checkout-overrides/:overrideId — only an override that has not started yet. */
+export const removeCheckoutOverride = asyncHandler(async (req, res) => {
+  const employee = mongoose.isValidObjectId(req.params.id) ? await Employee.findById(req.params.id) : null;
+  if (!employee) throw ApiError.notFound('Employee not found.');
+  const o = employee.checkoutOverrides.id(req.params.overrideId);
+  if (!o) throw ApiError.notFound('Override not found.');
+  const settings = await OfficeSettings.getSingleton();
+  if (o.effectiveFrom.getTime() <= getStartOfDayUTC(new Date(), settings.timezone).getTime()) {
+    throw ApiError.badRequest('This override is already in effect; add a new one from a future date instead (history is kept).');
+  }
+  o.deleteOne();
+  await employee.save();
+  await recordAudit({ actorId: req.user._id, action: 'EMPLOYEE_CHECKOUT_OVERRIDE_REMOVED', targetType: 'Employee', targetId: employee._id, description: `Removed a future check-out override for ${employee.firstName} ${employee.lastName}` });
+  sendSuccess(res, { message: 'Override removed.', data: employee.checkoutOverrides });
 });

@@ -1,4 +1,5 @@
 import { Attendance } from '../models/Attendance.js';
+import { activePolicyFor, checkInFields, checkOutFields, classifyArrival, scheduledCheckoutFor } from './attendancePolicyService.js';
 import { OfficeSettings } from '../models/OfficeSettings.js';
 import { Employee } from '../models/Employee.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -265,8 +266,14 @@ export async function performCheckIn(employeeId, coords, { clientIp, employee = 
   ]);
   const attendanceMode = isOnsite ? ATTENDANCE_MODE.ONSITE : isWfh ? ATTENDANCE_MODE.WFH : ATTENDANCE_MODE.OFFICE;
 
-  const lateMinutes = calculateLateMinutes(now, lateRules);
-  const status = lateMinutes > 0 ? ATTENDANCE_STATUS.LATE : ATTENDANCE_STATUS.PRESENT;
+  // The approved attendance policy (when active for today) classifies the arrival;
+  // otherwise the original rule (late minutes after the grace period).
+  const policy = activePolicyFor(officeSettings, dateKey);
+  const legacyLate = calculateLateMinutes(now, lateRules);
+  const classified = policy
+    ? checkInFields(now, policy, officeSettings, lateRules.workingStartTime)
+    : { lateMinutes: legacyLate, status: legacyLate > 0 ? ATTENDANCE_STATUS.LATE : ATTENDANCE_STATUS.PRESENT };
+  const { lateMinutes, status } = classified;
 
   const checkInPunch = { timestamp: now, ...location };
 
@@ -277,7 +284,7 @@ export async function performCheckIn(employeeId, coords, { clientIp, employee = 
   try {
     return await Attendance.findOneAndUpdate(
       { employeeId, date: dateKey, checkIn: null },
-      { $set: { checkIn: checkInPunch, lateMinutes, status, attendanceMode } },
+      { $set: { ...classified, checkIn: checkInPunch, lateMinutes, status, attendanceMode } },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
   } catch (err) {
@@ -294,7 +301,7 @@ export async function performCheckOut(employeeId, coords, { clientIp, employee =
   const [{ isOnsite, location }, existing, personal] = await Promise.all([
     resolvePunchLocation(employeeId, coords, officeSettings, dateKey, clientIp, employee, wfhSource),
     attendanceToday || Attendance.findOne({ employeeId, date: dateKey }),
-    sameEmployee(employee, employeeId) ? employee : Employee.findById(employeeId).select('workingEndTime overtimeCutoffTime').lean(),
+    sameEmployee(employee, employeeId) ? employee : Employee.findById(employeeId).select('workingEndTime overtimeCutoffTime checkoutOverrides workingStartTime').lean(),
   ]);
   canCheckOut(existing);
 
@@ -304,7 +311,16 @@ export async function performCheckOut(employeeId, coords, { clientIp, employee =
   const totalWorkingMinutes = calculateWorkingMinutes(existing.checkIn.timestamp, now, breakMinutes);
   // The app's one overtime rule (7 PM eligibility, counted from 6 PM; or the employee's own pair).
   const overtimeMinutes = overtimeForRecord({ date: existing.date, checkOut: { timestamp: now } }, personal, officeSettings) ?? 0;
-  const status = deriveStatus(existing.lateMinutes, totalWorkingMinutes, officeSettings);
+  const legacyStatus = deriveStatus(existing.lateMinutes, totalWorkingMinutes, officeSettings);
+  // Under the approved policy: arrival (from the stored check-in) + check-out against the
+  // employee's scheduled check-out that day. Overtime above is unaffected.
+  const policy = activePolicyFor(officeSettings, existing.date);
+  let policyFields = {};
+  if (policy) {
+    const arrivalClass = existing.arrivalClass || classifyArrival(minutesSinceMidnight(existing.checkIn.timestamp, officeSettings.timezone), policy, personal?.workingStartTime || officeSettings.workingStartTime).arrival;
+    policyFields = checkOutFields({ arrivalClass }, now, policy, officeSettings, scheduledCheckoutFor(personal, officeSettings, existing.date), legacyStatus);
+  }
+  const status = policyFields.status || legacyStatus;
 
   // Atomic: only a record that is still checked in, with the same breaks we
   // computed from, is checked out — a duplicate request (double tap, a retry after
@@ -318,6 +334,7 @@ export async function performCheckOut(employeeId, coords, { clientIp, employee =
         extraBreakMinutes: Math.max(0, breakMinutes - officeSettings.breakDurationMinutes),
         totalWorkingMinutes,
         overtimeMinutes,
+        ...policyFields,
         status,
         // Approved after an in-office check-in: the day still counts as Onsite Work.
         ...(isOnsite ? { attendanceMode: ATTENDANCE_MODE.ONSITE } : {}),

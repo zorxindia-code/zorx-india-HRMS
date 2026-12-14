@@ -1,3 +1,4 @@
+import { getStartOfDayUTC } from '../utils/dateUtils.js';
 import { OfficeSettings } from '../models/OfficeSettings.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
@@ -97,4 +98,36 @@ export const testEmailDelivery = asyncHandler(async (req, res) => {
   lastMailTestAt.set(key, now);
   const result = await runMailDiagnostic(req.user.email);
   sendSuccess(res, { data: result });
+});
+
+/**
+ * PATCH /settings/attendance-policy — Super Admin. Turns the company attendance rules
+ * on/off and sets their thresholds. The effective date can never be in the past (IST):
+ * attendance already recorded is never reclassified.
+ */
+export const updateAttendancePolicy = asyncHandler(async (req, res) => {
+  const settings = await OfficeSettings.getSingleton();
+  const todayKey = getStartOfDayUTC(new Date(), settings.timezone);
+  const current = settings.attendancePolicy?.toObject?.() ?? settings.attendancePolicy ?? {};
+  const next = { ...current, ...req.body };
+  if (req.body.effectiveFrom !== undefined) next.effectiveFrom = req.body.effectiveFrom ? new Date(`${req.body.effectiveFrom}T00:00:00Z`) : null;
+  const changedDate = String(next.effectiveFrom ?? '') !== String(current.effectiveFrom ?? '');
+  if (next.enabled && next.effectiveFrom && changedDate && next.effectiveFrom.getTime() < todayKey.getTime()) {
+    throw ApiError.badRequest('The effective date cannot be in the past: recorded attendance is never reclassified.');
+  }
+  const order = ['onTimeUntil', 'lateUntil', 'halfDayArrivalUntil'].map((k) => next[k]).filter(Boolean);
+  if (order.some((t, i) => i && t <= order[i - 1])) throw ApiError.badRequest('Check-in thresholds must increase: on time < late < half day.');
+  if (next.enabled && !current.enabled) Object.assign(next, { approvedBy: req.user._id, approvedAt: new Date() });
+  settings.attendancePolicy = next;
+  settings.updatedBy = req.user._id;
+  await settings.save();
+  await recordAudit({
+    actorId: req.user._id,
+    action: 'ATTENDANCE_POLICY_CHANGED',
+    targetType: 'OfficeSettings',
+    targetId: settings._id,
+    description: next.enabled ? `Attendance rules enabled from ${next.effectiveFrom.toISOString().slice(0, 10)}` : 'Attendance rules disabled',
+    metadata: req.body,
+  });
+  sendSuccess(res, { message: 'Attendance rules saved.', data: settings.attendancePolicy });
 });

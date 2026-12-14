@@ -23,6 +23,20 @@ const officeSettingsSchema = new mongoose.Schema(
       enum: Object.values(ATTENDANCE_VERIFICATION_MODE),
       default: ATTENDANCE_VERIFICATION_MODE.GPS,
     },
+    // Company attendance rules of Dec 2026 (attendancePolicyService). Inactive until a
+    // Super Admin enables them with an effective date; never applied retroactively.
+    attendancePolicy: {
+      enabled: { type: Boolean, default: false },
+      effectiveFrom: { type: Date, default: null },
+      onTimeUntil: { type: String, default: '09:35' },
+      lateUntil: { type: String, default: '11:00' },
+      halfDayArrivalUntil: { type: String, default: '13:30' },
+      halfDayCheckoutBefore: { type: String, default: '17:00' },
+      boundaryAtHalfDayCheckout: { type: String, enum: ['HALF_DAY', 'EARLY_CHECKOUT'], default: 'EARLY_CHECKOUT' },
+      lateCountFrom: { type: String, enum: ['GRACE_END', 'START'], default: 'GRACE_END' },
+      approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      approvedAt: { type: Date, default: null },
+    },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }

@@ -454,10 +454,10 @@ export const attendanceCalendarReport = asyncHandler(async (req, res) => {
   const lastDay = new Date(range.end.getTime() - 86400000);
   const [records, leaves, holidays, officeSettings] = await Promise.all([
     Attendance.find({ employeeId: employee._id, date: { $gte: range.start, $lt: range.end } })
-      .select('date status attendanceMode checkIn.timestamp checkOut.timestamp')
+      .select('date status attendanceMode checkIn.timestamp checkOut.timestamp totalWorkingMinutes lateMinutes earlyCheckout earlyCheckoutMinutes checkoutClass scheduledCheckout scheduledCheckoutSource policyVersion')
       .lean(),
     Leave.find({ employeeId: employee._id, status: { $in: [LEAVE_STATUS.APPROVED, LEAVE_STATUS.PENDING] }, startDate: { $lte: lastDay }, endDate: { $gte: range.start } })
-      .select('leaveType status startDate endDate duration')
+      .select('leaveType status startDate endDate duration halfDaySession')
       .lean(),
     Holiday.find({ date: { $gte: range.start, $lt: range.end } }).select('date name').lean(),
     OfficeSettings.getSingleton(),
