@@ -7,6 +7,9 @@ import { env } from './env.js';
 export const EMPLOYEE_DISPLAY_TIME_ZONES = Object.freeze({
   // MUHAMMED RIFAN (rifan@zorxmedia.com), UAE office — HR request 2026-11-07.
   '6adf17303c9ddd5f303eef7a': 'Asia/Dubai',
+  // NIDAL ALI NAJEEB (nidal@zorxmedia.com), UAE office — onboarded 2026-12-14, same
+  // Dubai schedule and attendance site as Rifan.
+  '6b20078451cae0be11eaf4ac': 'Asia/Dubai',
 });
 
 const LABELS = { 'Asia/Dubai': 'Dubai time', 'Asia/Kolkata': 'India time' };
