@@ -1,3 +1,5 @@
+**Merge after the storage PR** (`fix/gridfs-storage`). That PR fixes data loss and goes first; this branch merges cleanly on top of it (checked locally).
+
 Performance work on the existing setup: Vercel frontend, Render US backend, Atlas M0 Mumbai. No new services, no plan changes, no database index changes, **$0 added cost**.
 
 The numbers below come from a local lab, not production. The lab runs the real app against synthetic data, with 250 ms added to each API round trip and 200 ms to each database round trip. Both columns used the same script: "Before" is `main` (`a0c752d`), "After" is this branch.
@@ -45,17 +47,13 @@ Lighthouse on the lab build (performance score):
 - Browser E2E (`e2e/`): 37/37 pass, against two local Render-entry instances sharing one replica set.
 - Change streams checked on Atlas M0 using the **staging** cluster only.
 
-## Before deploying: file storage (unchanged by this PR)
-Read-only production check on 14 Dec 2026:
-- **0** documents and payslips (`profiledocuments`), so a redeploy loses no document today.
-- The Render service has **no persistent disk**. All 8 profile pictures stored on its disk (`/uploads/profile-pictures/`, last one from 30 Sep) already return **404**; the instance restarted at 07:52 UTC that day. The app shows initials for them.
-- Any document or payslip uploaded in production is therefore lost at the next sleep/wake or deploy. Recommended follow-up, as a separate PR: move documents and payslips to MongoDB GridFS, ported from the paused migration branch.
+## Before deploying: file storage
+The Render disk does not persist across restarts, so documents and payslips would be lost. This is fixed by the separate storage PR `fix/gridfs-storage`, which merges and deploys **first**. This PR doesn't touch file storage.
 
 ## Rollback
-- Production is `a0c752d`. The backend `/api/version` reports `a0c752d`, and the frontend is the Vercel deployment of 23 Nov in project `zorxindia.hrms`, team ZORX.
-- **Frontend:** use Vercel's Instant Rollback to that deployment.
-- **Backend:** redeploy commit `a0c752d` on Render, or revert the merge commit.
-- No data migrations or schema changes, so rollback is safe at any time.
-- To turn off only the new pre-opened connections without a code change, set `MONGODB_MIN_POOL_SIZE=0` on Render.
+- **Backend:** redeploy the **storage merge commit** on `main`, not `a0c752d`. Builds older than `a0b15c8` can't read GridFS files, which would make documents uploaded since the storage release undownloadable until a newer build is back.
+- **Frontend:** Vercel Instant Rollback to the production deployment that came before this PR.
+- No data migrations or schema changes in this PR.
+- To turn off only the pre-opened connections without a code change, set `MONGODB_MIN_POOL_SIZE=0` on Render.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

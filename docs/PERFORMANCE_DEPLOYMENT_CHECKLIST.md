@@ -1,12 +1,12 @@
 # Performance release: production deployment checklist
 
-Branch `perf/render-optimization` into `main`. Backend on Render (US), frontend on Vercel project `zorxindia.hrms` (team ZORX), database Atlas M0 `Cluster0` / `zorx_ms`.
+Branch `perf/render-optimization` into `main`, **after** the storage release (`fix/gridfs-storage`, see `docs/STORAGE_DEPLOYMENT_CHECKLIST.md`) is merged, deployed and verified. Backend on Render (US), frontend on Vercel project `zorxindia.hrms` (team ZORX), database Atlas M0 `Cluster0` / `zorx_ms`.
 
 This release has **no schema or data migration**. Every API stays the same, so the old frontend works with the new backend and the new frontend works with the old backend. Either side can be deployed or rolled back on its own.
 
 ## 1. Before merging
 - [ ] **Fresh backup**: a read-only `mongodump` of `zorx_ms` to a local folder. Record the document counts per collection and keep the dump until the release is confirmed.
-- [ ] **File inventory** (read-only): `profiledocuments` count must still be **0**. If it isn't, those files are lost at the next Render restart or deploy whatever this release does. Download them through the app first.
+- [ ] **Storage release verified**: payslip upload, download and service restart all passed its smoke tests.
 - [ ] **Render settings**: auto-deploy from `main` (on or off), the plan, and that no new environment variables are needed. `MONGODB_MIN_POOL_SIZE` is optional and defaults to 10; set it to `0` to switch the pre-opened connections off.
 - [ ] Choose a quiet time, outside the 09:30 check-in window.
 
@@ -33,10 +33,7 @@ This release has **no schema or data migration**. Every API stays the same, so t
 - [ ] Lighthouse: one run each on desktop and mobile of `/login`, plus the signed-in dashboard. Record CLS (target under 0.1).
 
 ## 5. Rollback
-- **Backend**: redeploy commit `a0c752d` on Render. It currently runs that commit; `/api/version` confirmed this on 14 Dec 2026.
-- **Frontend**: use Vercel Instant Rollback to the 23 Nov 2026 production deployment of `zorxindia.hrms`. That is the build of `a0c752d`.
+- **Backend**: redeploy the **storage merge commit** on Render, meaning `main` just before this PR. Never go older than `a0b15c8` once GridFS holds files: older builds can't read them.
+- **Frontend**: use Vercel Instant Rollback to the production deployment that came before this PR's build.
 - No data was changed, so no database restore is needed. The backup in step 1 is only a precaution.
 - To switch off only the new pre-opened connections: set `MONGODB_MIN_POOL_SIZE=0` on Render and restart.
-
-## Known, not changed by this release
-- The Render filesystem does not survive a restart. All 8 profile pictures saved there already return 404, and the app shows initials instead. New documents or payslips uploaded in production would also be lost. The proposed follow-up is GridFS storage, which needs separate approval.
