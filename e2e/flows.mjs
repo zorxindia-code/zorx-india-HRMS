@@ -213,7 +213,7 @@ await step('Employee without a picture shows initials', async () => {
   await asha.goto(BASE + '/profile');
   await asha.getByText('AT', { exact: true }).first().waitFor({ timeout: 10000 });
 }, asha);
-await step('HR sets a profile picture: Cloudinary when configured; local disk only in development; otherwise a clear refusal', async () => {
+await step('HR sets a profile picture: stored in the database and shown through the signed-in API', async () => {
   const token = await apiToken(ACCOUNTS.hr);
   const emps = (await (await fetch(`${API}/employees?search=Asha`, { headers: { Authorization: `Bearer ${token}` } })).json()).data;
   const ashaEmp = (Array.isArray(emps) ? emps : []).find((e) => e.firstName === 'Asha');
@@ -224,15 +224,10 @@ await step('HR sets a profile picture: Cloudinary when configured; local disk on
   const wait = hr.waitForResponse((r) => r.url().endsWith(`/employees/${ashaEmp._id}/profile-picture`));
   await hr.getByRole('button', { name: 'Save photo' }).click();
   const res = await wait;
-  if (res.status() === 200) {
-    const body = await res.json();
-    const url = body.data?.profileImage || body.data?.employee?.profileImage || '';
-    const cloud = /^https:\/\/res\.cloudinary\.com\/.+\/profile-pictures\/.+\.webp$/.test(url);
-    const localDev = API.startsWith('http://localhost') && /profile-pictures\//.test(url);
-    expect(cloud || localDev, `unexpected picture URL ${url}`);
-  } else {
-    expect(res.status() === 503, `status ${res.status()}`);
-  }
+  expect(res.status() === 200, `status ${res.status()}`);
+  const body = await res.json();
+  const url = body.data?.profileImage || '';
+  expect(new RegExp(`^/api/employees/${ashaEmp._id}/photo\\?v=\\d+$`).test(url), `unexpected picture ref ${url}`);
 }, hr);
 
 // ---------- Reports / export ----------

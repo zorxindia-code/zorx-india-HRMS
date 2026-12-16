@@ -97,6 +97,42 @@ His check-in and overtime rules are unchanged.
 
 Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
 
+## Profile photos stored in MongoDB, 16 Dec 2026: branch `fix/photo-mongodb` (not deployed)
+
+Why: production uploads failed with 503 "Profile picture storage is not configured" because
+Render has no Cloudinary variables. New photos no longer need Cloudinary.
+
+- **Storage:** collection `profilephotos`, one document per employee (unique index
+  `one_photo_per_employee`): WebP binary, `sizeBytes` ≤ 50 000, `width`/`height` ≤ 512,
+  `version`. Replacing overwrites the document in place (atomic upsert, `$inc` version), so
+  the collection never grows. The employee record keeps only
+  `profileImage = /api/employees/<id>/photo?v=<version>`; no binary in list responses.
+- **Processing (server, `services/profilePhotoService.js`, sharp 0.35):** real image check
+  (JPG/PNG/WEBP, no animation, ≤ 40 MP) → EXIF orientation → fit within 512 × 512 (never
+  enlarged) → WebP, quality 90 down to 46, then 448/384/320 px if needed → first result
+  ≤ 45 KB, else ≤ 50 KB, else 422 and the current photo stays. All metadata dropped.
+  Upload limit for the original file is 10 MB (the browser already sends a ≤ 1024 px JPEG).
+- **Delivery:** `GET /api/employees/:id/photo`: HR/Super Admin any, an employee only their
+  own (others get 404, anonymous 401); `Cache-Control: private, no-store`, nosniff. The
+  client (`client/src/services/privatePhotos.js`) loads it with the session header and keeps
+  in-memory object URLs per version; cleared on logout and account switch.
+- **Kept:** the 5 bundled photos, initials fallback, the 400 MB storage guard (photos count
+  toward it), audit entry `EMPLOYEE_PROFILE_PICTURE_UPDATED`. An older own Cloudinary or
+  disk photo is removed best-effort after a replacement; shared or bundled images never.
+- **Sizes measured (local):** bundled real photos 57 KB–1.6 MB → 15–34 KB WebP at ≤ 512 px,
+  about 30 ms each. Browser test: 6.6 MB phone photo → 284 KB upload → 41.5 KB stored.
+  Database impact: at most 50 KB × 19 ≈ 950 KB plus index overhead.
+- **Backups:** `profilephotos` is an ordinary collection, so a normal `mongodump` of
+  `zorx_ms` includes it.
+- **Tests:** server `profilePhotoStorage.test.js` 14/14 and `cloudinary.test.js` 13/13
+  (the old disk/Cloudinary upload tests were replaced); related auth/RBAC/employee suites
+  84/84; client 173/173, lint clean, build OK; browser `photo.mjs` 9/9, `flows.mjs` 27/27.
+- **Security branch note:** its report-only CSP already allows `img-src blob:`, which these
+  object URLs need. Merging it later touches `employeeController.js` near this code.
+- **Deploy:** backend (Render) and frontend (Vercel) together. Rollback: redeploy the
+  previous `main` on both; photos uploaded meanwhile would show initials on the old build
+  but stay in the database.
+
 ## Profile photos, 16 Dec 2026: branch `fix/profile-photos` (not deployed)
 
 **Root cause (read-only production inventory):**

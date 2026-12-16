@@ -24,3 +24,13 @@ test('photoFileProblem accepts JPG, PNG, WEBP and refuses other files', () => {
   assert.match(photoFileProblem({ type: 'image/jpeg', size: 30 * 1024 * 1024 }), /too large/);
   assert.match(photoFileProblem(null), /choose/);
 });
+
+test('isPrivatePhotoRef recognises only server-stored photo paths', async () => {
+  const { isPrivatePhotoRef } = await import('./profilePhoto.js');
+  assert.equal(isPrivatePhotoRef('/api/employees/6aabbaa30b288c0fd12d653e/photo?v=3'), true);
+  assert.equal(isPrivatePhotoRef('/api/employees/6aabbaa30b288c0fd12d653e/photo'), true);
+  assert.equal(isPrivatePhotoRef('/profiles/mishab.jpg'), false);
+  assert.equal(isPrivatePhotoRef('https://res.cloudinary.com/x/image/upload/a.jpg'), false);
+  assert.equal(isPrivatePhotoRef('/api/employees/../auth/me'), false);
+  assert.equal(isPrivatePhotoRef(null), false);
+});

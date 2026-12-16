@@ -18,3 +18,4 @@ export { PayrollImport } from './PayrollImport.js';
 export { WorkFromHome } from './WorkFromHome.js';
 export { Holiday } from './Holiday.js';
 export { AuthSession } from './AuthSession.js';
+export { ProfilePhoto } from './ProfilePhoto.js';

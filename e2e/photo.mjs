@@ -104,11 +104,20 @@ await step('Save uploads a reduced JPEG (< 2 MB), confirms only after the server
   expect(sent > 0 && sent < 2 * 1024 * 1024, `upload body ${sent} bytes`);
   await hr.getByText('Profile photo updated.').waitFor({ timeout: 10000 });
   const stored = (await find('Meera')).profileImage;
-  expect(stored && /profile-pictures\//.test(stored), `stored ${stored}`);
+  expect(stored && new RegExp(`^/api/employees/${meera._id}/photo\\?v=\\d+$`).test(stored), `stored ${stored}`);
   await hr.locator(`img[alt^="Meera"]`).first().waitFor({ timeout: 10000 });
-  const img = await hr.locator(`img[alt^="Meera"]`).first().evaluate((el) => ({ ok: el.complete && el.naturalWidth > 0, w: el.naturalWidth, h: el.naturalHeight }));
-  expect(img.ok && Math.max(img.w, img.h) <= 1024, `detail image ${JSON.stringify(img)}`);
-  return `sent ${(sent / 1024).toFixed(0)} KB, stored ${img.w}×${img.h}`;
+  await hr.waitForFunction(() => { const el = document.querySelector('img[alt^="Meera"]'); return el && el.complete && el.naturalWidth > 0; }, null, { timeout: 10000 });
+  const img = await hr.locator(`img[alt^="Meera"]`).first().evaluate((el) => ({ src: el.src, w: el.naturalWidth, h: el.naturalHeight }));
+  expect(img.src.startsWith('blob:'), `img src is not a private object URL: ${img.src}`);
+  expect(Math.max(img.w, img.h) <= 512, `detail image ${JSON.stringify(img)}`);
+  // The stored file itself: WebP, ≤ 50 000 bytes, only with a signed-in session.
+  const t = await token(ACCOUNTS.hr);
+  const r = await fetch(`${API}${stored.replace(/^\/api/, '')}`, { headers: { Authorization: `Bearer ${t}` } });
+  const bytes = (await r.arrayBuffer()).byteLength;
+  expect(r.status === 200 && r.headers.get('content-type') === 'image/webp' && bytes <= 50000, `served ${r.status} ${r.headers.get('content-type')} ${bytes} B`);
+  const anon = await fetch(`${API}${stored.replace(/^\/api/, '')}`);
+  expect(anon.status === 401, `anonymous photo request ${anon.status}`);
+  return `selected ${(big.length / 1024).toFixed(0)} KB, sent ${(sent / 1024).toFixed(0)} KB, stored ${img.w}×${img.h} WebP ${(bytes / 1024).toFixed(1)} KB`;
 }, hr);
 
 await step('the Employees list shows the new photo without a reload, and after a reload', async () => {
@@ -172,6 +181,17 @@ await step('an employee cannot upload any photo (403), not even their own throug
     expect(r.status === 403, `employee upload status ${r.status}`);
   }
   expect((await find('Meera')).profileImage, 'photo lost');
+});
+
+await step("an employee sees their own photo, never a colleague's", async () => {
+  const page = await (await context(b)).newPage();
+  await login(page, ACCOUNTS.other); // Ravi: photo uploaded in the phone step
+  await page.waitForFunction(() => [...document.querySelectorAll('img[alt^="Ravi"]')].some((el) => el.complete && el.naturalWidth > 0 && el.src.startsWith('blob:')), null, { timeout: 20000 });
+  const t = await token(ACCOUNTS.other);
+  const stored = (await find('Meera')).profileImage;
+  const r = await fetch(`${API}${stored.replace(/^\/api/, '')}`, { headers: { Authorization: `Bearer ${t}` } });
+  expect(r.status === 404, `colleague photo status ${r.status}`);
+  await page.context().close();
 });
 
 await step('employees without a photo still show initials', async () => {

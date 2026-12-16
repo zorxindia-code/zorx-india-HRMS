@@ -13,7 +13,8 @@ import { CreateEmployeeModal } from '../../features/employees/CreateEmployeeModa
 import * as employeeService from '../../services/employeeService.js';
 import { peekRead } from '../../services/readCache.js';
 import * as departmentService from '../../services/departmentService.js';
-import { formatDate, initials, isNotProvided, getProfileImageUrl } from '../../utils/formatters.js';
+import { formatDate, initials, isNotProvided } from '../../utils/formatters.js';
+import { usePhotoSrc } from '../../services/privatePhotos.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
 
@@ -21,7 +22,7 @@ import { getErrorMessage } from '../../services/apiClient.js';
 // Avatar used elsewhere, but needs the same broken-image fallback behavior.
 function EmployeePhotoTile({ src, firstName, lastName }) {
   const [failed, setFailed] = useState(false);
-  const resolvedSrc = getProfileImageUrl(src);
+  const { url: resolvedSrc } = usePhotoSrc(src);
   // A new photo (e.g. just uploaded) gets a fresh try, even if the previous one failed to load.
   useEffect(() => setFailed(false), [resolvedSrc]);
 

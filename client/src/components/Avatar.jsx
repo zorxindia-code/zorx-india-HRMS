@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { initials, getProfileImageUrl } from '../utils/formatters.js';
+import { initials } from '../utils/formatters.js';
+import { usePhotoSrc } from '../services/privatePhotos.js';
 
 const SHAPES = {
   circle: 'rounded-full',
@@ -18,7 +19,7 @@ export function Avatar({ src, firstName, lastName, size = 'w-10 h-10', shape = '
     setFailed(false);
   }, [src]);
 
-  const resolvedSrc = getProfileImageUrl(src);
+  const { url: resolvedSrc } = usePhotoSrc(src);
   const showImage = Boolean(resolvedSrc) && !failed;
   const shapeClass = SHAPES[shape] || SHAPES.circle;
 
