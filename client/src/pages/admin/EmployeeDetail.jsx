@@ -13,6 +13,7 @@ import { EditEmployeeModal } from '../../features/employees/EditEmployeeModal.js
 import { ProfilePhotoModal } from '../../features/employees/ProfilePhotoModal.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
 import { CheckoutOverridesCard } from '../../features/employees/CheckoutOverridesCard.jsx';
+import { PersonalDocumentsCard } from '../../features/employees/PersonalDocumentsCard.jsx';
 import * as employeeService from '../../services/employeeService.js';
 import * as departmentService from '../../services/departmentService.js';
 import * as attendanceService from '../../services/attendanceService.js';
@@ -172,6 +173,8 @@ export function EmployeeDetail() {
       </div>
 
       <CheckoutOverridesCard key={employee._id} employee={employee} />
+
+      <PersonalDocumentsCard key={`docs-${employee._id}`} employee={employee} />
 
       <Card padded={false} className="p-5">
         <CardHeader title="Recent Attendance" />

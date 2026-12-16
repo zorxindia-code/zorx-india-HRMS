@@ -262,6 +262,24 @@ export const EDIT_REQUEST_STATUS = Object.freeze({
   CANCELLED: 'CANCELLED',
 });
 
+// Personal documents HR keeps for an employee (Employee Details → Personal Documents).
+// Each maps onto one of the existing DOCUMENT_TYPE values, so older screens keep working.
+export const PERSONAL_DOCUMENT_CATEGORY = Object.freeze({
+  AADHAAR_CARD: { label: 'Aadhaar Card', documentType: 'ID_PROOF' },
+  PAN_CARD: { label: 'PAN Card', documentType: 'ID_PROOF' },
+  PASSPORT: { label: 'Passport', documentType: 'ID_PROOF' },
+  EMIRATES_ID: { label: 'Emirates ID', documentType: 'ID_PROOF' },
+  UAE_VISA: { label: 'UAE Visa', documentType: 'OTHER' },
+  WORK_PERMIT: { label: 'Work Permit', documentType: 'OTHER' },
+  DRIVING_LICENCE: { label: 'Driving Licence', documentType: 'ID_PROOF' },
+  EDUCATIONAL_CERTIFICATE: { label: 'Educational Certificate', documentType: 'EDUCATIONAL_CERTIFICATE' },
+  EXPERIENCE_CERTIFICATE: { label: 'Experience Certificate', documentType: 'OTHER' },
+  APPOINTMENT_LETTER: { label: 'Appointment Letter', documentType: 'OTHER' },
+  EMPLOYMENT_CONTRACT: { label: 'Employment Contract', documentType: 'OTHER' },
+  RESIGNATION_LETTER: { label: 'Resignation Letter', documentType: 'OTHER' },
+  OTHER_DOCUMENT: { label: 'Other Document', documentType: 'OTHER' },
+});
+
 export const DOCUMENT_TYPE = Object.freeze({
   PROFILE_PHOTO: 'PROFILE_PHOTO',
   ID_PROOF: 'ID_PROOF',

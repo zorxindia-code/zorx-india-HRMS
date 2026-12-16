@@ -97,6 +97,46 @@ His check-in and overtime rules are unchanged.
 
 Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
 
+## Personal documents, 16 Dec 2026: branch `feature/personal-documents` (not deployed)
+
+Already existed and kept: employees upload their own documents (HR approves), private
+GridFS storage (bucket `documents`), authenticated download (owner or HR/Super Admin).
+Added for HR / Super Admin on Employee Details → **Personal Documents**:
+
+- **Categories:** Aadhaar Card, PAN Card, Passport, Emirates ID, UAE Visa, Work Permit,
+  Driving Licence, Educational/Experience Certificate, Appointment Letter, Employment
+  Contract, Resignation Letter, Other Document (title required). Optional title, issue and
+  expiry date, remarks. Stored on the existing `ProfileDocument` (new optional fields
+  `category`, `title`, `issueDate`, `expiryDate`, `remarks`, `originalSizeBytes`); each
+  category maps to an existing `documentType`, so older screens keep working. No new index.
+- **Routes (back office only):** `GET/POST /api/documents/employee/:employeeId`,
+  `PUT /api/documents/:id/file` (replace), `DELETE /api/documents/:id`,
+  `GET /api/documents/storage` (sizes per employee, documents, payslips, photos, database
+  usage vs the 400 MB guard). Payslips are excluded from replace/delete here.
+- **Limits and optimisation (`services/documentOptimizer.js`):** originals up to 15 MB;
+  stored file at most 2,000,000 bytes. JPG/PNG/WEBP scans: orientation, white background,
+  fit within 2200 / 1800 / 1500 px, JPEG (mozjpeg) quality 85→60, first result ≤ 500 KB
+  else best ≤ 2 MB, metadata removed, nothing cropped. **PDFs are stored unchanged** (text,
+  vectors, pages and digital signatures intact); a PDF over 2 MB is refused with an
+  explanation (signed PDFs: never altered). There is no PDF re-compression: it would need
+  a PDF library or Ghostscript, which this stack does not have.
+- **Replace:** new file stored first, record swapped only if it still points at the old
+  file, then the old file removed; any failure keeps the current file. **Delete:**
+  confirmation modal, removes the record then its file, audited
+  (`PERSONAL_DOCUMENT_UPLOADED/REPLACED/DELETED`; descriptions use the title, never the
+  file name or ID numbers). Administrative accounts cannot be given documents.
+- **Employee view:** unchanged policy — employees see their own documents in Profile →
+  Documents (including ones HR added) and nobody else's.
+- **Backups:** `profiledocuments` plus `documents.files` / `documents.chunks` are ordinary
+  collections in `zorx_ms`; a normal `mongodump` includes them.
+- **Tests:** server `personalDocuments.test.js` 16/16; with documentStorage, payslips,
+  payslipDelete, documentReadCompat, payroll (3 suites), profile photo, Cloudinary,
+  RBAC and eligibility: 174/174. Client 173/173, lint clean, build OK. Browser
+  `documents.mjs` 6/6, `flows.mjs` 27/27, `photo.mjs` 9/9 (on a fresh local stack).
+- **Deploy:** backend and frontend together; no data migration. Rollback: redeploy the
+  previous `main`; documents added meanwhile stay stored and remain downloadable (the old
+  build lists and serves them; it just has no replace/delete buttons).
+
 ## Profile photos stored in MongoDB, 16 Dec 2026: branch `fix/photo-mongodb` (not deployed)
 
 Why: production uploads failed with 503 "Profile picture storage is not configured" because

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as documentController from '../controllers/documentController.js';
 import * as payslipController from '../controllers/payslipController.js';
+import * as personalDocs from '../controllers/personalDocumentController.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
 import { documentUpload, payslipUpload, MAX_DOCUMENT_BYTES } from '../services/fileStorageService.js';
@@ -34,7 +35,11 @@ router.get('/payslips', requireRole(...BACK_OFFICE_ROLES), payslipController.lis
 router.post('/payslips', requireRole(...BACK_OFFICE_ROLES), blockVirtualUserWrite, handlePayslipUpload, payslipController.uploadPayslip);
 router.delete('/payslips/:id', requireRole(...BACK_OFFICE_ROLES), blockVirtualUserWrite, payslipController.deletePayslip);
 router.get('/admin/all', requireRole(...BACK_OFFICE_ROLES), documentController.listAllDocuments);
-router.get('/employee/:employeeId', requireRole(...BACK_OFFICE_ROLES), documentController.listDocumentsForEmployee);
+router.get('/storage', requireRole(...BACK_OFFICE_ROLES), personalDocs.documentStorageSummary);
+router.get('/employee/:employeeId', requireRole(...BACK_OFFICE_ROLES), personalDocs.listEmployeeDocuments);
+router.post('/employee/:employeeId', requireRole(...BACK_OFFICE_ROLES), blockVirtualUserWrite, personalDocs.handlePersonalDocumentUpload, personalDocs.uploadEmployeeDocument);
+router.put('/:id/file', requireRole(...BACK_OFFICE_ROLES), blockVirtualUserWrite, personalDocs.handlePersonalDocumentUpload, personalDocs.replaceDocumentFile);
+router.delete('/:id', requireRole(...BACK_OFFICE_ROLES), blockVirtualUserWrite, personalDocs.deleteEmployeeDocument);
 router.get('/:id/download', documentController.downloadDocument);
 router.patch('/:id/approve', requireRole(...BACK_OFFICE_ROLES), documentController.approveDocument);
 router.patch('/:id/reject', requireRole(...BACK_OFFICE_ROLES), documentController.rejectDocument);

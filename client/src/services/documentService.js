@@ -109,3 +109,75 @@ export async function deletePayslip(id) {
   const { data } = await apiClient.delete(`/documents/payslips/${id}`);
   return data;
 }
+
+// ---- Personal documents (HR / Super Admin, Employee Details) ----
+
+const progressHandler = (onProgress) =>
+  onProgress
+    ? (e) => {
+        if (e.total) onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+      }
+    : undefined;
+
+export const PERSONAL_DOCUMENT_CATEGORIES = [
+  ['AADHAAR_CARD', 'Aadhaar Card'],
+  ['PAN_CARD', 'PAN Card'],
+  ['PASSPORT', 'Passport'],
+  ['EMIRATES_ID', 'Emirates ID'],
+  ['UAE_VISA', 'UAE Visa'],
+  ['WORK_PERMIT', 'Work Permit'],
+  ['DRIVING_LICENCE', 'Driving Licence'],
+  ['EDUCATIONAL_CERTIFICATE', 'Educational Certificate'],
+  ['EXPERIENCE_CERTIFICATE', 'Experience Certificate'],
+  ['APPOINTMENT_LETTER', 'Appointment Letter'],
+  ['EMPLOYMENT_CONTRACT', 'Employment Contract'],
+  ['RESIGNATION_LETTER', 'Resignation Letter'],
+  ['OTHER_DOCUMENT', 'Other Document'],
+];
+
+export async function listEmployeeDocuments(employeeId) {
+  const { data } = await apiClient.get(`/documents/employee/${employeeId}`);
+  return { documents: data.data, meta: data.meta };
+}
+
+export async function uploadEmployeeDocument(employeeId, { category, title, issueDate, expiryDate, remarks, file }, { onProgress } = {}) {
+  const formData = new FormData();
+  formData.append('category', category);
+  if (title) formData.append('title', title);
+  if (issueDate) formData.append('issueDate', issueDate);
+  if (expiryDate) formData.append('expiryDate', expiryDate);
+  if (remarks) formData.append('remarks', remarks);
+  formData.append('file', file);
+  const { data } = await apiClient.post(`/documents/employee/${employeeId}`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: progressHandler(onProgress),
+  });
+  return data.data;
+}
+
+export async function replaceEmployeeDocument(id, file, { onProgress } = {}) {
+  const formData = new FormData();
+  formData.append('file', file);
+  const { data } = await apiClient.put(`/documents/${id}/file`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: progressHandler(onProgress),
+  });
+  return data.data;
+}
+
+export async function deleteEmployeeDocument(id) {
+  const { data } = await apiClient.delete(`/documents/${id}`);
+  return data.data;
+}
+
+export async function documentStorageSummary() {
+  const { data } = await apiClient.get('/documents/storage');
+  return data.data;
+}
+
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return '—';
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+  return `${(bytes / 1_000_000).toFixed(2)} MB`;
+}
