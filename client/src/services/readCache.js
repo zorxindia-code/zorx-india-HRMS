@@ -65,8 +65,17 @@ function restore(nextOwner) {
 }
 
 /** Called by AuthContext whenever the signed-in user changes (null = signed out). */
+// Other in-memory caches tied to the signed-in user (e.g. private photos) clear with this one.
+const resetListeners = new Set();
+export function onCacheReset(listener) {
+  resetListeners.add(listener);
+  return () => resetListeners.delete(listener);
+}
+const notifyReset = () => resetListeners.forEach((fn) => { try { fn(); } catch { /* never block a reset */ } });
+
 export function setCacheOwner(nextOwner) {
   if (nextOwner === owner) return;
+  notifyReset();
   entries = new Map();
   snapshots = new Map();
   inFlight.clear();
@@ -77,6 +86,7 @@ export function setCacheOwner(nextOwner) {
 }
 
 export function clearReadCache() {
+  notifyReset();
   entries = new Map();
   snapshots = new Map();
   inFlight.clear();

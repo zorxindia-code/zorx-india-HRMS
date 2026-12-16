@@ -80,3 +80,8 @@ export async function prepareProfilePhoto(file) {
   const base = (file.name || 'photo').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'photo';
   return new File([blob], `${base}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
 }
+
+/** A photo stored by the server (`/api/employees/<id>/photo?v=<n>`): loaded with the signed-in session, never by URL. */
+export function isPrivatePhotoRef(src) {
+  return typeof src === 'string' && /^\/api\/employees\/[a-f0-9]{24}\/photo(\?v=\d+)?$/.test(src);
+}

@@ -20,7 +20,7 @@ function handleProfilePictureUpload(req, res, next) {
   profilePictureUpload(req, res, (err) => {
     if (err) {
       if (err instanceof ApiError) return next(err);
-      if (err.code === 'LIMIT_FILE_SIZE') return next(ApiError.badRequest('Image size exceeds the allowed limit of 2MB.'));
+      if (err.code === 'LIMIT_FILE_SIZE') return next(ApiError.badRequest('Image size exceeds the allowed limit of 10MB.'));
       return next(ApiError.badRequest(err.message || 'Could not process the uploaded image.'));
     }
     next();
@@ -33,6 +33,8 @@ router.patch('/me/profile', validateBody(updateOwnProfileSchema), employeeContro
 router.get('/', requireRole(...BACK_OFFICE_ROLES), employeeController.listEmployees);
 router.post('/', requireRole(...BACK_OFFICE_ROLES), validateBody(createEmployeeSchema), employeeController.createEmployee);
 router.get('/:id', requireRole(...BACK_OFFICE_ROLES), employeeController.getEmployeeById);
+// Own photo for employees, anyone's for back office (checked in the controller).
+router.get('/:id/photo', employeeController.getProfilePhoto);
 router.patch('/:id', requireRole(...BACK_OFFICE_ROLES), validateBody(updateEmployeeSchema), employeeController.updateEmployee);
 router.patch(
   '/:id/status',

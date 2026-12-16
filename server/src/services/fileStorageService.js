@@ -219,7 +219,8 @@ const PROFILE_PICTURE_MIME_TYPES = {
   'image/webp': '.webp',
 };
 
-const MAX_PROFILE_PICTURE_BYTES = 2 * 1024 * 1024; // 2MB, matches the existing PROFILE_PHOTO document-type limit
+// Upload limit for the original photo; the server stores only a ≤ 50 KB WebP made from it.
+const MAX_PROFILE_PICTURE_BYTES = 10 * 1024 * 1024;
 
 function profilePictureFileFilter(req, file, cb) {
   if (!Object.prototype.hasOwnProperty.call(PROFILE_PICTURE_MIME_TYPES, file.mimetype)) {

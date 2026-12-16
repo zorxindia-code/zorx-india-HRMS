@@ -12,10 +12,11 @@ import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAudit } from '../services/auditService.js';
 import { notify } from '../services/notificationService.js';
-import { profilePicturePublicPath, deleteProfilePicture, saveProfilePictureLocally, assertContentMatchesType } from '../services/fileStorageService.js';
-import { isCloudinaryEnabled, isCloudinaryRequiredButMissing, uploadImageBuffer, ownedPublicIdFromUrl, destroyImage } from '../services/cloudinaryService.js';
-import { env } from '../config/env.js';
-import { TASK_STATUS, ATTENDANCE_STATUS, USER_STATUS, NOTIFICATION_TYPE } from '../utils/constants.js';
+import { deleteProfilePicture, assertContentMatchesType } from '../services/fileStorageService.js';
+import { isCloudinaryEnabled, ownedPublicIdFromUrl, destroyImage } from '../services/cloudinaryService.js';
+import { optimizeProfilePhoto, saveProfilePhoto, findProfilePhoto, profilePhotoPath, isStoredPhotoPath } from '../services/profilePhotoService.js';
+import { assertStorageAvailable } from '../services/storageGuard.js';
+import { TASK_STATUS, ATTENDANCE_STATUS, USER_STATUS, NOTIFICATION_TYPE, BACK_OFFICE_ROLES } from '../utils/constants.js';
 
 export async function generateEmployeeCode() {
   const count = await Employee.countDocuments();
@@ -224,65 +225,35 @@ export const uploadProfilePicture = asyncHandler(async (req, res) => {
   if (!employee) {
     throw ApiError.notFound('Employee not found.');
   }
-
   const previousImage = employee.profileImage ?? null;
-  if (isCloudinaryRequiredButMissing()) {
-    // Never store on the server's disk where Cloudinary is expected (Render's disk is
-    // wiped on every restart and deploy) — refuse clearly instead.
-    console.error(`[cloudinary] profile picture upload refused: ${env.cloudinary.problem}`);
-    throw new ApiError(503, 'Profile picture storage is not configured. Please contact HR/Admin.');
-  }
 
-  let newImage;
-  let discardNew = async () => {};
-  if (isCloudinaryEnabled()) {
-    // Straight from memory to Cloudinary (resized and compressed there); nothing touches a disk.
-    let uploaded;
+  // Validate, orient, resize to ≤ 512 px and compress to WebP ≤ 50 KB before anything is
+  // stored; a photo that cannot be optimised is refused and the current one stays.
+  const optimized = await optimizeProfilePhoto(req.file.buffer);
+  await assertStorageAvailable(optimized.data.length);
+
+  // The employee's one photo document is replaced in place (one atomic write), so the
+  // collection never grows; only then does the profile point at the new version.
+  const version = await saveProfilePhoto(employee._id, optimized);
+  const newImage = profilePhotoPath(employee._id, version);
+  const updated = await Employee.findOneAndUpdate({ _id: employee._id }, { $set: { profileImage: newImage } }, { new: true });
+
+  // Tidy up a photo from the older storage (Cloudinary or the server's disk) if it was our
+  // own upload and no other employee uses it. Best effort: the new photo is already live.
+  if (previousImage && !isStoredPhotoPath(previousImage)) {
     try {
-      uploaded = await uploadImageBuffer(req.file.buffer, { subfolder: 'profile-pictures', mimeType: req.file.mimetype });
+      const sharedElsewhere = await Employee.exists({ _id: { $ne: employee._id }, profileImage: previousImage });
+      const previousPublicId = ownedPublicIdFromUrl(previousImage);
+      if (sharedElsewhere) {
+        // keep it: another employee's picture
+      } else if (previousPublicId && isCloudinaryEnabled()) {
+        await destroyImage(previousPublicId);
+      } else if (previousImage.includes('/uploads/profile-pictures/')) {
+        await deleteProfilePicture(previousImage.split('/uploads/profile-pictures/').pop());
+      }
     } catch (err) {
-      console.error(`[cloudinary] profile picture upload failed: ${err.message}`);
-      throw new ApiError(502, 'Could not store the image right now. Please try again.');
+      console.error(`[profile-photo] old picture not removed: ${err.message}`);
     }
-    newImage = uploaded.url;
-    discardNew = () => destroyImage(uploaded.publicId);
-  } else {
-    // Local development without Cloudinary only (production refuses above).
-    const fileName = await saveProfilePictureLocally(req.file);
-    const rawProtocol = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-    const host = req.get('host');
-    const scheme = (rawProtocol === 'http' && !host.includes('localhost')) ? 'https' : rawProtocol;
-    newImage = `${scheme}://${host}${profilePicturePublicPath(fileName)}`;
-    discardNew = async () => deleteProfilePicture(fileName);
-  }
-
-  // Swap only if this employee's record still has the picture we read: two uploads at
-  // once can never leave an image that no record points at (the loser's is removed),
-  // and the update is scoped to this one employee.
-  let updated;
-  try {
-    updated = await Employee.findOneAndUpdate({ _id: employee._id, profileImage: previousImage }, { $set: { profileImage: newImage } }, { new: true });
-  } catch (err) {
-    await discardNew();
-    throw err;
-  }
-  if (!updated) {
-    await discardNew();
-    throw ApiError.conflict('The profile picture was just changed. Please try again.');
-  }
-
-  // Only remove the old image if it was one of our own uploads (never a static
-  // seed-data asset from the frontend's public/ folder or someone else's URL).
-  // Also never one still used by another employee (records from before profileImage was
-  // locked to this endpoint could share a URL).
-  const previousPublicId = ownedPublicIdFromUrl(previousImage);
-  const sharedElsewhere = previousImage ? await Employee.exists({ _id: { $ne: employee._id }, profileImage: previousImage }) : null;
-  if (sharedElsewhere) {
-    // keep it: another employee's picture
-  } else if (previousPublicId) {
-    await destroyImage(previousPublicId);
-  } else if (previousImage && previousImage.includes('/uploads/profile-pictures/')) {
-    deleteProfilePicture(previousImage.split('/uploads/profile-pictures/').pop());
   }
 
   await recordAudit({
@@ -290,10 +261,32 @@ export const uploadProfilePicture = asyncHandler(async (req, res) => {
     action: 'EMPLOYEE_PROFILE_PICTURE_UPDATED',
     targetType: 'Employee',
     targetId: employee._id,
-    description: `Updated profile picture for ${employee.firstName} ${employee.lastName}`,
+    description: `Updated profile picture for ${employee.firstName} ${employee.lastName} (${optimized.width}×${optimized.height} WebP, ${optimized.data.length} bytes)`,
   });
 
   sendSuccess(res, { message: 'Profile picture uploaded successfully.', data: updated });
+});
+
+/**
+ * GET /employees/:id/photo — the stored profile photo. Back office may load anyone's;
+ * an employee only their own. Private: never cached by shared caches.
+ */
+export const getProfilePhoto = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw ApiError.notFound('Photo not found.');
+  const ownEmployeeId = String(req.user.employeeId?._id || req.user.employeeId || '');
+  const isBackOffice = BACK_OFFICE_ROLES.includes(req.user.role);
+  if (!isBackOffice && ownEmployeeId !== req.params.id) throw ApiError.notFound('Photo not found.');
+  const photo = await findProfilePhoto(req.params.id);
+  if (!photo) throw ApiError.notFound('Photo not found.');
+  const data = Buffer.from(photo.data.buffer ?? photo.data);
+  res.set({
+    'Content-Type': 'image/webp',
+    'Content-Length': String(data.length),
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': 'inline; filename="profile-photo.webp"',
+  });
+  res.status(200).end(data);
 });
 
 export const updateEmployeeStatus = asyncHandler(async (req, res) => {
