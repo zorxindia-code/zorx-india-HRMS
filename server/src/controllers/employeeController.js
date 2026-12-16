@@ -87,11 +87,14 @@ export const listEmployees = asyncHandler(async (req, res) => {
 
   // Exclude SUPER_ADMIN users from the employee directory. The account-status lookup (when
   // filtered) runs alongside it: one database round trip instead of two.
-  const [superAdminUsers, matchingUsers] = await Promise.all([
-    User.find({ role: 'SUPER_ADMIN' }).select('_id'),
+  // One query gives both the Super Admins (excluded) and the accounts that are not active
+  // (deactivated, suspended, pending…), which sort after the active employees.
+  const [specialUsers, matchingUsers] = await Promise.all([
+    User.find({ $or: [{ role: 'SUPER_ADMIN' }, { status: { $ne: USER_STATUS.ACTIVE } }] }).select('_id role status').lean(),
     authStatus ? User.find({ status: authStatus }).select('_id') : null,
   ]);
-  const superAdminUserIds = superAdminUsers.map((u) => u._id);
+  const superAdminUserIds = specialUsers.filter((u) => u.role === 'SUPER_ADMIN').map((u) => u._id);
+  const inactiveUserIds = specialUsers.filter((u) => u.status !== USER_STATUS.ACTIVE).map((u) => u._id);
 
   const filter = {
     userId: { $nin: superAdminUserIds },
@@ -122,16 +125,35 @@ export const listEmployees = asyncHandler(async (req, res) => {
   const pageNum = Number(page) || 1;
   const limitNum = Number(limit) || 20;
 
-  const [employees, total] = await Promise.all([
-    Employee.find(filter)
+  // Order of the whole list (decided before paging, so it holds across pages):
+  // active employees A–Z, then inactive / deactivated / resigned employees A–Z.
+  // "Inactive" = the employment status or the sign-in account is not active.
+  // Case-insensitive names (collation), with _id as a stable tie-breaker.
+  const activeFilter = { $and: [filter, { status: 'ACTIVE' }, { userId: { $nin: inactiveUserIds } }] };
+  const inactiveFilter = { $and: [filter, { $or: [{ status: { $ne: 'ACTIVE' } }, { userId: { $in: inactiveUserIds } }] }] };
+  const NAME_ORDER = { firstName: 1, lastName: 1, _id: 1 };
+  const NAME_COLLATION = { locale: 'en', strength: 2 };
+  const pageOf = (query, skip, limit) =>
+    Employee.find(query)
+      .collation(NAME_COLLATION)
+      .sort(NAME_ORDER)
+      .skip(skip)
+      .limit(limit)
       .populate('departmentId', 'name')
       .populate('managerId', 'firstName lastName')
-      .populate('userId', 'email status role mustChangePassword')
-      .sort({ firstName: 1, lastName: 1 })
-      .skip((pageNum - 1) * limitNum)
-      .limit(limitNum),
+      .populate('userId', 'email status role mustChangePassword');
+
+  const skip = (pageNum - 1) * limitNum;
+  // Counts and the active part of this page together (one round trip); inactive employees
+  // are read only when the page reaches past the last active one.
+  const [total, activeTotal, activePart] = await Promise.all([
     Employee.countDocuments(filter),
+    Employee.countDocuments(activeFilter),
+    pageOf(activeFilter, skip, limitNum),
   ]);
+  const inactiveOnPage = limitNum - activePart.length;
+  const inactivePart = inactiveOnPage > 0 && total > activeTotal ? await pageOf(inactiveFilter, Math.max(0, skip - activeTotal), inactiveOnPage) : [];
+  const employees = [...activePart, ...inactivePart];
 
   sendSuccess(res, {
     data: employees,
