@@ -10,6 +10,8 @@ import { StatusBadge, PriorityBadge } from '../../components/StatusBadge.jsx';
 import { EmptyState } from '../../components/EmptyState.jsx';
 import { Avatar } from '../../components/Avatar.jsx';
 import { EditEmployeeModal } from '../../features/employees/EditEmployeeModal.jsx';
+import { ProfilePhotoModal } from '../../features/employees/ProfilePhotoModal.jsx';
+import { useAuth } from '../../hooks/useAuth.js';
 import { CheckoutOverridesCard } from '../../features/employees/CheckoutOverridesCard.jsx';
 import * as employeeService from '../../services/employeeService.js';
 import * as departmentService from '../../services/departmentService.js';
@@ -29,26 +31,17 @@ export function EmployeeDetail() {
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editModalOpen, setEditModalOpen] = useState(false);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
-  const handleDirectPhotoUpload = async (e) => {
-    const selected = e.target.files?.[0];
-    e.target.value = '';
-    if (!selected) return;
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const { user, refreshUser } = useAuth();
 
-    setUploadingPhoto(true);
-    try {
-      const res = await employeeService.uploadProfilePicture(id, selected);
-      setEmployee((prev) => ({
-        ...prev,
-        profileImage: res.profileImage || res,
-      }));
-      toast.success('Profile picture updated successfully.');
-    } catch (err) {
-      toast.error(getErrorMessage(err, 'Failed to upload profile picture.'));
-    } finally {
-      setUploadingPhoto(false);
-    }
+  // Called only after the server confirmed the new photo is stored.
+  const handlePhotoUploaded = (updated) => {
+    setEmployee((prev) => ({ ...prev, profileImage: updated?.profileImage || prev.profileImage }));
+    toast.success('Profile photo updated.');
+    // Your own photo also appears in the top bar: reload the signed-in account.
+    const ownEmployeeId = user?.employee?._id || user?.employee;
+    if (ownEmployeeId && String(ownEmployeeId) === String(id)) refreshUser().catch(() => {});
   };
 
   useEffect(() => {
@@ -104,17 +97,14 @@ export function EmployeeDetail() {
               textSize="text-2xl"
               className="border-2 border-slate-200/90 shadow-sm"
             />
-            <label className="absolute inset-0 bg-slate-900/60 rounded-2xl flex flex-col items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
-              <Camera size={20} />
-              <span className="text-[10px] font-bold mt-1">{uploadingPhoto ? 'Uploading…' : 'Change Photo'}</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="hidden"
-                disabled={uploadingPhoto}
-                onChange={handleDirectPhotoUpload}
-              />
-            </label>
+            <button
+              type="button"
+              onClick={() => setPhotoModalOpen(true)}
+              aria-label={employee.profileImage || employee.avatarUrl ? 'Change photo' : 'Upload photo'}
+              className="absolute -bottom-2 -right-2 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-brand-600 text-white shadow-md hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            >
+              <Camera size={15} />
+            </button>
           </div>
           <div className="flex-1 min-w-[200px]">
             <h2 className="text-xl font-extrabold text-slate-900">
@@ -188,6 +178,7 @@ export function EmployeeDetail() {
         <Table columns={attendanceColumns} data={attendance} emptyState={<EmptyState title="No attendance records" />} />
       </Card>
 
+      <ProfilePhotoModal open={photoModalOpen} onClose={() => setPhotoModalOpen(false)} employee={employee} onUploaded={handlePhotoUploaded} />
       <EditEmployeeModal
         open={editModalOpen}
         onClose={() => setEditModalOpen(false)}

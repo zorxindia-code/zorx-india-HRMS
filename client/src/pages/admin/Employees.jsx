@@ -22,6 +22,8 @@ import { getErrorMessage } from '../../services/apiClient.js';
 function EmployeePhotoTile({ src, firstName, lastName }) {
   const [failed, setFailed] = useState(false);
   const resolvedSrc = getProfileImageUrl(src);
+  // A new photo (e.g. just uploaded) gets a fresh try, even if the previous one failed to load.
+  useEffect(() => setFailed(false), [resolvedSrc]);
 
   return resolvedSrc && !failed ? (
     <img

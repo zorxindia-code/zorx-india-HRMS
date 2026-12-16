@@ -41,12 +41,22 @@ export async function rejectUserAccount(id) {
   return data.data;
 }
 
-export async function uploadProfilePicture(id, file) {
+export async function uploadProfilePicture(id, file, { onProgress } = {}) {
   const formData = new FormData();
   formData.append('file', file);
   const { data } = await apiClient.post(`/employees/${id}/profile-picture`, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: onProgress
+      ? (e) => {
+          if (e.total) onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+        }
+      : undefined,
   });
+  // Only after the server confirmed the photo is stored: drop the remembered pages that
+  // show it, so the employee list, dashboards and profile show the new photo at once.
+  invalidateRead('employees');
+  invalidateRead('employees/me/profile');
+  invalidateRead('dashboard/admin');
   return data.data;
 }
 

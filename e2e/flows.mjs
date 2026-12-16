@@ -218,8 +218,11 @@ await step('HR sets a profile picture: Cloudinary when configured; local disk on
   const emps = (await (await fetch(`${API}/employees?search=Asha`, { headers: { Authorization: `Bearer ${token}` } })).json()).data;
   const ashaEmp = (Array.isArray(emps) ? emps : []).find((e) => e.firstName === 'Asha');
   await hr.goto(`${BASE}/admin/employees/${ashaEmp._id}`);
+  await hr.getByRole('button', { name: /Upload photo|Change photo/ }).click();
+  await hr.locator('[data-zm-modal] input[type="file"]').setInputFiles(file('photo.png'));
+  await hr.getByText('New', { exact: true }).waitFor({ timeout: 10000 });
   const wait = hr.waitForResponse((r) => r.url().endsWith(`/employees/${ashaEmp._id}/profile-picture`));
-  await hr.locator('input[type="file"]').first().setInputFiles(file('photo.png'));
+  await hr.getByRole('button', { name: 'Save photo' }).click();
   const res = await wait;
   if (res.status() === 200) {
     const body = await res.json();
