@@ -4,6 +4,8 @@ import { LogIn, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { Button } from '../../components/Button.jsx';
 import { Input } from '../../components/Input.jsx';
 import { ZorxLogo } from '../../components/ZorxLogo.jsx';
+import { SeasonHeaderDecor, SeasonalLogoHat } from '../../features/seasonal/ChristmasDecorations.jsx';
+import { SeasonalGreeting } from '../../features/seasonal/SeasonalGreeting.jsx';
 import { useAuth } from '../../hooks/useAuth.js';
 import { useMediaQuery, MOBILE_QUERY } from '../../context/MobileShellContext.jsx';
 import { getErrorMessage } from '../../services/apiClient.js';
@@ -63,16 +65,21 @@ export function Login() {
       <div className="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-black via-black to-brand-950 text-white flex-col justify-between p-12 lg:p-16 relative overflow-hidden shadow-2xl">
         <div className="absolute -right-24 -top-24 w-96 h-96 rounded-full bg-white/5 blur-xl pointer-events-none" />
         <div className="absolute -left-16 -bottom-24 w-80 h-80 rounded-full bg-white/5 blur-xl pointer-events-none" />
+        <div className="absolute inset-0 isolate pointer-events-none"><SeasonHeaderDecor tone="dark" /></div>
 
         {/* White logo on the black brand panel */}
         <div className="relative">
-          <ZorxLogo variant="white" size="login" />
+          <div className="relative w-fit">
+            <ZorxLogo variant="white" size="login" />
+            <SeasonalLogoHat />
+          </div>
           <div className="mt-2 text-brand-200 text-sm font-semibold tracking-wider uppercase border-t border-white/10 pt-3 block w-fit">
             Office Management System
           </div>
         </div>
 
         <div className="relative max-w-lg space-y-4">
+          <SeasonalGreeting tone="dark" compact className="max-w-sm" />
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 text-brand-200 text-xs font-bold uppercase tracking-wider backdrop-blur-xs">
             <ShieldCheck size={16} /> Enterprise Grade Access
           </div>
@@ -104,6 +111,8 @@ export function Login() {
             <ZorxLogo variant={mobile ? 'white' : 'black'} size="login" className="mb-4" />
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-2">Welcome Back</h1>
             <p className="text-base text-slate-600 mt-1.5">Sign in to access your ZORX INDIA workspace.</p>
+            {/* Desktop shows it on the brand panel instead. */}
+            <SeasonalGreeting tone="dark" compact className="mt-4 w-full text-left lg:hidden" />
           </div>
 
           {expired && (

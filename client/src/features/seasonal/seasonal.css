@@ -1,0 +1,144 @@
+/* ── Christmas & New Year 2026/27 (16 Dec – 1 Jan, see seasonalSchedule.js) ──
+   Active only while <html data-season="…"> is set by SeasonalThemeProvider; from
+   2 Jan 2027 the attribute is never set, so none of this applies. Attendance
+   status colours are never touched. Animations use transform/opacity only.   */
+:root {
+  --season-green: #1f5c3f;
+  --season-green-2: #2d7a55;
+  --season-red: #c8323c;
+  --season-gold: #d9b56c;
+  --season-gold-light: #f3dfae;
+}
+
+/* Accents: desktop sidebar active item, phone bottom-nav active item, primary buttons. */
+html[data-season='christmas'] .zx-nav-active {
+  background-image: linear-gradient(135deg, var(--season-green-2), var(--season-green));
+  box-shadow: inset 3px 0 0 var(--season-gold), 0 1px 2px rgb(0 0 0 / 0.3);
+}
+html[data-season='newYearsEve'] .zx-nav-active,
+html[data-season='newYear'] .zx-nav-active {
+  background-image: linear-gradient(135deg, #3a301c, #1d1810);
+  box-shadow: inset 3px 0 0 var(--season-gold), 0 1px 2px rgb(0 0 0 / 0.3);
+  color: var(--season-gold-light);
+}
+html[data-season='christmas'] .zx-bnav-active {
+  background-color: var(--season-green-2);
+  box-shadow: 0 6px 16px rgb(45 122 85 / 0.35), inset 0 0 0 1px rgb(217 181 108 / 0.55);
+}
+html[data-season='newYearsEve'] .zx-bnav-active,
+html[data-season='newYear'] .zx-bnav-active {
+  background-color: #b8934a;
+  color: #0b0b0b;
+  box-shadow: 0 6px 16px rgb(184 147 74 / 0.35);
+}
+html[data-season] .zx-btn-primary:not(:disabled) {
+  box-shadow: inset 0 0 0 1px rgb(217 181 108 / 0.55), 0 1px 2px rgb(15 23 42 / 0.08);
+}
+
+/* Header decoration layer */
+.season-lights {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 22px;
+}
+.season-bulb { animation: season-twinkle 2.4s ease-in-out infinite; }
+@keyframes season-twinkle {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+.season-snowfield { position: absolute; inset: 0; }
+.season-snow {
+  position: absolute;
+  top: -8px;
+  border-radius: 9999px;
+  background: rgb(148 163 184 / 0.55);
+  animation: season-fall 10s linear infinite;
+  will-change: transform;
+}
+.season-decor.is-dark .season-snow { background: rgb(233 238 244 / 0.55); }
+@keyframes season-fall {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  10% { opacity: 1; }
+  100% { transform: translate3d(14px, 220px, 0); opacity: 0; }
+}
+.season-sparkle,
+.season-glint {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, #fff7df 0%, var(--season-gold) 55%, transparent 70%);
+}
+.season-sparkle { animation: season-sparkle 2.8s ease-in-out infinite; }
+.season-glint { opacity: 0.55; }
+@keyframes season-sparkle {
+  0%, 100% { transform: scale(0.4); opacity: 0.15; }
+  50% { transform: scale(1.2); opacity: 0.95; }
+}
+.season-firework {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  color: var(--season-gold);
+  box-shadow:
+    0 -14px 0 currentColor, 10px -10px 0 currentColor, 14px 0 0 currentColor, 10px 10px 0 currentColor,
+    0 14px 0 currentColor, -10px 10px 0 currentColor, -14px 0 0 currentColor, -10px -10px 0 currentColor;
+  opacity: 0;
+  animation: season-burst 4.8s ease-out infinite;
+}
+@keyframes season-burst {
+  0% { transform: scale(0.2); opacity: 0; }
+  8% { opacity: 0.9; }
+  30% { transform: scale(1.4); opacity: 0; }
+  100% { transform: scale(1.4); opacity: 0; }
+}
+.season-2027 {
+  background: linear-gradient(180deg, #fff3d1 0%, var(--season-gold) 55%, #9c7a37 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.season-hat {
+  position: absolute;
+  top: -9px;
+  left: -7px;
+  transform: rotate(-18deg);
+  pointer-events: none;
+}
+
+/* 1 Jan confetti (one burst, then unmounted) */
+.season-confetti-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  pointer-events: none;
+}
+.season-confetti {
+  position: absolute;
+  top: -12px;
+  opacity: 0;
+  animation: season-confetti 3s cubic-bezier(0.2, 0.6, 0.4, 1) forwards;
+  will-change: transform;
+}
+@keyframes season-confetti {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translate3d(var(--drift, 0), 100vh, 0) rotate(540deg); opacity: 0; }
+}
+
+/* Paused while the tab is hidden; static on low-power devices; none under reduced motion. */
+html[data-page-hidden] .season-anim { animation-play-state: paused; }
+html[data-season-lowpower] .season-snowfield,
+html[data-season-lowpower] .season-firework { display: none; }
+html[data-season-lowpower] .season-anim { animation: none; opacity: 0.9; }
+@media (prefers-reduced-motion: reduce) {
+  .season-snowfield,
+  .season-firework,
+  .season-confetti-layer { display: none; }
+  .season-anim { animation: none !important; }
+  .season-sparkle { opacity: 0.6; }
+}

@@ -42,7 +42,7 @@ export function MobileBottomNav({ items = NAV_ITEMS, menuPath = '/menu', menuChi
                 aria-label={item.label}
                 aria-current={active ? 'page' : undefined}
                 className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                  active ? 'bg-zm-accent text-white shadow-lg shadow-zm-accent/30' : 'text-zm-muted hover:text-zm-text'
+                  active ? 'zx-bnav-active bg-zm-accent text-white shadow-lg shadow-zm-accent/30' : 'text-zm-muted hover:text-zm-text'
                 }`}
               >
                 <Icon size={22} strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />

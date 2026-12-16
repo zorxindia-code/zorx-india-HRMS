@@ -97,7 +97,20 @@ His check-in and overtime rules are unchanged.
 
 Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
 
-## Personal documents, 16 Dec 2026: branch `feature/personal-documents` (not deployed)
+## Christmas & New Year theme, 16 Dec 2026: branch `feature/seasonal-themes` (not deployed)
+
+Frontend only (no backend, database or API change). Temporary; switches itself on and off by date.
+
+- **Schedule** (`client/src/features/seasonal/seasonalSchedule.js`, the one rule): Christmas 16–30 Dec 2026, New Year's Eve 31 Dec, New Year 1 Jan 2027, normal theme from 2 Jan 2027 forever. Dates are the viewer's local dates: Asia/Dubai for the two UAE-office employees (same Employee ids as `server/src/config/employeeTimeZones.js`, mirrored because the sign-in payload has no time zone), Asia/Kolkata for everyone else, including admins and the login page.
+- **Switching:** `SeasonalThemeProvider` (in `main.jsx`) re-checks at local midnight and whenever the tab becomes visible again, and sets `data-season` on `<html>`; `seasonal.css` styles hang off that attribute only.
+- **Where it shows:** employee, HR and Super Admin dashboards (desktop and phone), the login page, the sidebar logo (Santa hat), sidebar and bottom-nav active items, primary buttons (thin gold ring). Other pages get only the nav/button accents. Attendance status colours, payslip PDFs, reports and exports are untouched.
+- **Controls:** the greeting card's X turns all festive effects off for that browser (`localStorage` key `zorx_seasonal_effects_off`, a display preference only); a "Show festive theme" pill turns them back on. The 1 Jan confetti plays once per browser that day (`zorx_newyear_celebrated_<date>`).
+- **Performance:** CSS animations and inline SVG only, no new dependency, no extra requests. Animations pause in hidden tabs, are off under `prefers-reduced-motion`, and snow/fireworks are hidden on low-power devices or with Data Saver. Main bundle +4.3 KB gzip JS, +1.2 KB gzip CSS.
+- **Previews (dev/preview builds only, ignored in production):** `?season=christmas|newYearsEve|newYear|none` or `?seasonDate=YYYY-MM-DD`. Browser checks: `e2e/seasonal.mjs` (needs a `vite build --mode preview` bundle).
+- **Tests:** `seasonalSchedule.test.js` 8/8 (date boundaries, India/Dubai midnights, countdown target); client 181/181, lint clean, build OK; `e2e/seasonal.mjs` 32/32 (desktop and phone, login and dashboards, all four themes, CLS < 0.1, no horizontal overflow, effects off/on, celebration once, reduced motion, decorations never block clicks).
+- **After 2 Jan 2027:** nothing to do; the code stays dormant. It can be removed in a later cleanup.
+
+## Personal documents, 16 Dec 2026: branch `feature/personal-documents` (deployed 16 Dec, `main` 41a77c8)
 
 Already existed and kept: employees upload their own documents (HR approves), private
 GridFS storage (bucket `documents`), authenticated download (owner or HR/Super Admin).
@@ -137,7 +150,7 @@ Added for HR / Super Admin on Employee Details → **Personal Documents**:
   previous `main`; documents added meanwhile stay stored and remain downloadable (the old
   build lists and serves them; it just has no replace/delete buttons).
 
-## Profile photos stored in MongoDB, 16 Dec 2026: branch `fix/photo-mongodb` (not deployed)
+## Profile photos stored in MongoDB, 16 Dec 2026: branch `fix/photo-mongodb` (deployed 16 Dec, `main` c574e0e)
 
 Why: production uploads failed with 503 "Profile picture storage is not configured" because
 Render has no Cloudinary variables. New photos no longer need Cloudinary.
@@ -173,7 +186,7 @@ Render has no Cloudinary variables. New photos no longer need Cloudinary.
   previous `main` on both; photos uploaded meanwhile would show initials on the old build
   but stay in the database.
 
-## Profile photos, 16 Dec 2026: branch `fix/profile-photos` (not deployed)
+## Profile photos, 16 Dec 2026: branch `fix/profile-photos` (deployed 16 Dec, `main` d66c21b)
 
 **Root cause (read-only production inventory):**
 - **5 photos work:** they are bundled with the website (`client/public/profiles`): Mishab, Ajmal, Nahida, Neethu, Shijin.

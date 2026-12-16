@@ -9,6 +9,7 @@ import { MobileShellProvider, useMediaQuery, MOBILE_QUERY } from '../context/Mob
 import { employeeNavItems, employeeNavItemsFor } from '../routes/navConfig.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { DiwaliWelcomeGate } from '../features/diwali/DiwaliWelcomeGate.jsx';
+import { CelebrationEffect } from '../features/seasonal/CelebrationEffect.jsx';
 
 function getTitle(pathname) {
   const match = employeeNavItems.find((item) => (item.end ? pathname === item.to : pathname.startsWith(item.to)));
@@ -34,6 +35,7 @@ export function EmployeeLayout() {
           <MobileBottomNav />
           <BreakReminderWatcher />
           <DiwaliWelcomeGate />
+          <CelebrationEffect />
         </div>
       </MobileShellProvider>
     );
@@ -52,6 +54,7 @@ export function EmployeeLayout() {
       </div>
       <BreakReminderWatcher />
       <DiwaliWelcomeGate />
+      <CelebrationEffect />
     </div>
   );
 }

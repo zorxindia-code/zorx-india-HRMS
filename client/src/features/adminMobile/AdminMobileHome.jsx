@@ -6,6 +6,7 @@ import { useTodayAttendance } from '../attendance/useTodayAttendance.js';
 import { afterAttendance } from '../attendance/attendanceBoot.js';
 import { MobileDashboardView, useUnreadCount } from '../dashboard/MobileDashboardView.jsx';
 import { ManagementOverview } from './ManagementOverview.jsx';
+import { SeasonalGreeting } from '../seasonal/SeasonalGreeting.jsx';
 import * as taskService from '../../services/taskService.js';
 import { formatDate } from '../../utils/formatters.js';
 import { ROLES } from '../../utils/constants.js';
@@ -80,6 +81,7 @@ function SuperAdminMobileHome({ user }) {
   return (
     <div className="space-y-4 max-w-md mx-auto">
       <WelcomeHeader name={name} roleLabel="Super Admin" />
+      <SeasonalGreeting tone="dark" />
       <ManagementOverview approvalsPath="/admin/approvals" />
     </div>
   );

@@ -18,6 +18,8 @@ import { MobileDashboardView } from '../../features/dashboard/MobileDashboardVie
 import { useDiwaliActive } from '../../features/diwali/diwaliConfig.js';
 import { Diya, DiwaliHeaderDecor } from '../../features/diwali/DiwaliArt.jsx';
 import { DiwaliBanner } from '../../features/diwali/DiwaliBanner.jsx';
+import { SeasonHeaderDecor } from '../../features/seasonal/ChristmasDecorations.jsx';
+import { SeasonalGreeting } from '../../features/seasonal/SeasonalGreeting.jsx';
 import { afterAttendance } from '../../features/attendance/attendanceBoot.js';
 
 // The chart library is the app's largest download (~380 KB): load it only when
@@ -129,6 +131,7 @@ export function Dashboard() {
       {/* Greeting Header & Live Clock Banner */}
       <div className="relative isolate order-2 min-[425px]:order-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6 bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm">
         {diwali && <DiwaliHeaderDecor />}
+        <SeasonHeaderDecor />
         <div>
           <span className="text-xs sm:text-sm font-extrabold uppercase tracking-widest text-brand-700 bg-brand-50 px-3 py-1 rounded-md border border-brand-200/60">
             Employee Portal
@@ -148,6 +151,9 @@ export function Dashboard() {
           <DiwaliBanner />
         </div>
       )}
+
+      {/* Christmas / New Year 16 Dec 2026 – 1 Jan 2027 only (renders nothing otherwise). */}
+      <SeasonalGreeting className="order-2 min-[425px]:order-1 -mt-4" />
 
       {/* Punch Station & Working Hours */}
       <div className="order-1 min-[425px]:order-2">

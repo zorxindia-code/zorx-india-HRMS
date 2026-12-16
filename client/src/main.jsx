@@ -10,6 +10,7 @@ import { UpdateToast } from './pwa/UpdateToast.jsx';
 import { AppUpdateProvider } from './pwa/AppUpdateContext.jsx';
 import { InstallPrompt } from './pwa/InstallPrompt.jsx';
 import { MobileChromeSync } from './pwa/MobileChromeSync.jsx';
+import { SeasonalThemeProvider } from './features/seasonal/SeasonalThemeProvider.jsx';
 import './styles/index.css';
 import { startAttendanceBoot } from './features/attendance/attendanceBoot.js';
 import { getMyAttendanceToday, primeAttendanceToday } from './services/attendanceService.js';
@@ -44,15 +45,17 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <ToastProvider>
         <AuthProvider>
-          <AppUpdateProvider>
-            <MobileChromeSync />
-            <OfflineBanner />
-            <AppErrorBoundary>
-              <App />
-            </AppErrorBoundary>
-            <UpdateToast />
-            <InstallPrompt />
-          </AppUpdateProvider>
+          <SeasonalThemeProvider>
+            <AppUpdateProvider>
+              <MobileChromeSync />
+              <OfflineBanner />
+              <AppErrorBoundary>
+                <App />
+              </AppErrorBoundary>
+              <UpdateToast />
+              <InstallPrompt />
+            </AppUpdateProvider>
+          </SeasonalThemeProvider>
         </AuthProvider>
       </ToastProvider>
     </BrowserRouter>
