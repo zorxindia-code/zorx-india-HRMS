@@ -12,6 +12,7 @@ import { ADMIN_MENU_PATH, ADMIN_PRIMARY_ROUTES, adminBottomNavFor, adminMenuChil
 import { useAuth } from '../hooks/useAuth.js';
 import { ROLES } from '../utils/constants.js';
 import { DiwaliWelcomeGate } from '../features/diwali/DiwaliWelcomeGate.jsx';
+import { CelebrationEffect } from '../features/seasonal/CelebrationEffect.jsx';
 
 export function AdminLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -48,6 +49,7 @@ export function AdminLayout() {
           <MobileBottomNav items={adminBottomNavFor(user)} menuPath={ADMIN_MENU_PATH} menuChildren={adminMenuChildrenFor(user)} />
           <BreakReminderWatcher />
           <DiwaliWelcomeGate />
+          <CelebrationEffect />
         </div>
       </MobileShellProvider>
     );
@@ -66,6 +68,7 @@ export function AdminLayout() {
       </div>
       <BreakReminderWatcher />
       <DiwaliWelcomeGate />
+      <CelebrationEffect />
     </div>
   );
 }

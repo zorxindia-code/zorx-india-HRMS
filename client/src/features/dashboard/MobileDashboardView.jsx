@@ -37,6 +37,8 @@ import { useDiwaliActive } from '../diwali/diwaliConfig.js';
 import { Diya, DiwaliHeaderDecor } from '../diwali/DiwaliArt.jsx';
 import { DiwaliBanner } from '../diwali/DiwaliBanner.jsx';
 import { AttendanceSparkle } from '../diwali/AttendanceSparkle.jsx';
+import { SeasonHeaderDecor } from '../seasonal/ChristmasDecorations.jsx';
+import { SeasonalGreeting } from '../seasonal/SeasonalGreeting.jsx';
 import { afterAttendance } from '../attendance/attendanceBoot.js';
 import { startVisiblePolling } from '../../utils/visiblePolling.js';
 
@@ -206,6 +208,7 @@ export function MobileDashboardView({ attendance, tasks, tasksLoading }) {
           opaque background stops cards showing through while they scroll under it. */}
       <div className="sticky -top-3 z-10 -mx-4 px-4 pt-3 pb-2 -mt-3 -mb-2 bg-zm-bg space-y-4">
         {diwali && <DiwaliHeaderDecor tone="dark" />}
+        <SeasonHeaderDecor tone="dark" />
         <header className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-medium text-zm-muted">Welcome back</p>
@@ -237,6 +240,7 @@ export function MobileDashboardView({ attendance, tasks, tasksLoading }) {
 
       {/* Diwali 6–10 Nov 2026 only (useDiwaliActive); compact so attendance stays near the top. */}
       {diwali && <DiwaliBanner tone="dark" />}
+      <SeasonalGreeting tone="dark" />
 
       {/* Working hours — primary card */}
       {loading ? (

@@ -44,6 +44,8 @@ import { useAuth } from '../../hooks/useAuth.js';
 import { getErrorMessage } from '../../services/apiClient.js';
 import { CardSkeleton } from '../../components/Skeleton.jsx';
 import { useCountUp, usePrefersReducedMotion } from '../../hooks/useCountUp.js';
+import { SeasonHeaderDecor } from '../../features/seasonal/ChristmasDecorations.jsx';
+import { SeasonalGreeting } from '../../features/seasonal/SeasonalGreeting.jsx';
 
 // Brand chart palette: Blueberry, near-black, amber (distinct hues; server colours are not used).
 const STATUS_COLORS = ['#4881FF', '#111827', '#f59e0b'];
@@ -190,7 +192,8 @@ export function AdminDashboard() {
   return (
     <div className="space-y-8 pb-8 transition-opacity duration-300">
       {/* Top Header & Range Controls */}
-      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all duration-300 hover:shadow-md">
+      <div className="relative isolate bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/90 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all duration-300 hover:shadow-md">
+        <SeasonHeaderDecor />
         <div>
           <span className="text-xs sm:text-sm font-extrabold uppercase tracking-widest text-brand-700 bg-brand-50 px-3 py-1 rounded-md border border-brand-200/60">
             ZORX Management Analytics
@@ -230,6 +233,9 @@ export function AdminDashboard() {
           </button>
         </div>
       </div>
+
+      {/* Christmas / New Year 16 Dec 2026 – 1 Jan 2027 only (renders nothing otherwise). */}
+      <SeasonalGreeting className="-mt-4" />
 
       {isHr && <MyPunchStation />}
 

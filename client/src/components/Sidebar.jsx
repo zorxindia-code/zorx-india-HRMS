@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { ZorxLogo } from './ZorxLogo.jsx';
+import { SeasonalLogoHat } from '../features/seasonal/ChristmasDecorations.jsx';
 
 export function Sidebar({ items, open, onClose, footer, theme = 'dark' }) {
   const isDark = theme === 'dark';
@@ -24,8 +25,9 @@ export function Sidebar({ items, open, onClose, footer, theme = 'dark' }) {
           className={`flex items-center justify-between px-6 py-5 border-b ${isDark ? 'border-white/10' : 'border-slate-100'
             }`}
         >
-          <div className="flex items-center">
+          <div className="relative flex items-center">
             <ZorxLogo variant={isDark ? 'white' : 'black'} size="sidebar" />
+            <SeasonalLogoHat />
           </div>
           <button
             onClick={onClose}
@@ -49,7 +51,7 @@ export function Sidebar({ items, open, onClose, footer, theme = 'dark' }) {
               className={({ isActive }) =>
                 `flex items-center gap-3.5 px-4 py-3 rounded-xl text-[15px] font-semibold transition-all duration-150 ${isActive
                   ? isDark
-                    ? 'bg-brand-500 text-white shadow-sm ring-1 ring-white/15'
+                    ? 'zx-nav-active bg-brand-500 text-white shadow-sm ring-1 ring-white/15'
                     : 'bg-brand-50 text-brand-800 font-bold border-l-4 border-brand-500'
                   : isDark
                     ? 'text-slate-300 hover:bg-white/10 hover:text-white'
