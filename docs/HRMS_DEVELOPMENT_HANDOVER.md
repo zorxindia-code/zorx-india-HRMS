@@ -97,6 +97,37 @@ His check-in and overtime rules are unchanged.
 
 Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
 
+## Profile photos, 16 Dec 2026: branch `fix/profile-photos` (not deployed)
+
+**Root cause (read-only production inventory):**
+- **5 photos work:** they are bundled with the website (`client/public/profiles`): Mishab, Ajmal, Nahida, Neethu, Shijin.
+- **8 point to files that no longer exist:** they were saved on Render's temporary disk before the Cloudinary release, and the files are gone (404): Arun, Aysha Hiba, Goutham, Krishna Kumar, Mohammed Ihsan, Safna, Shamila, Vinaya.
+- **6 never had a photo:** Rifan, Nidal and the 4 Super Admins.
+- **0 photos were ever uploaded to Cloudinary.** The Cloudinary folder holds only 1×1 test images from staging.
+
+**Why nobody re-uploaded:**
+- Employee Details showed "Change Photo" only on mouse hover, so it was invisible on phones.
+- Phone photos (3–6 MB) exceed the server's 2 MB limit, so uploads from phones were refused.
+- The employee list kept showing initials after an upload until its in-memory copy expired.
+
+**Fix:**
+- A visible photo button opens a dialog with the current and new photo, Select, Save (with progress) and Cancel.
+- Photos are shrunk in the browser to at most 1024 px JPEG, which also removes location data. The server's checks are unchanged.
+- The list, dashboards and profile caches are cleared only after the server confirms the upload.
+- The Employees page photo tile retries when a photo changes.
+
+**Tests:**
+- Client: 172 pass.
+- Server photo and Cloudinary tests: 27/27.
+- Browser: `e2e/photo.mjs` 8/8 and `flows.mjs` 27/27.
+- A real Cloudinary round trip in the `zorx_hrms_staging` folder worked; the test image was deleted.
+
+**Recoverable:** `client/public/profiles` also has `shamila.png` and `ihsan.jpeg`. They are not linked because the production records point to the lost Render files. Linking them needs HR to confirm who each photo shows (`ihsan.jpeg` could be the employee Mohammed Ihsan or the Ihsan SuperAdmin account).
+
+**HR re-upload needed:** Arun, Aysha Hiba, Goutham Krishna, Krishna Kumar, Mohammed Ihsan, Safna, Shamila Sherin K.P and Vinaya A. Arun and Shamila are inactive, so their photos are optional.
+
+**Cloudinary:** the credentials in the local `.env` are valid (Free plan, 1.3 % used). The Render setting is confirmed only by the startup log line `[images] Cloudinary (cloud …)` or by the first real upload.
+
 ## Production data change, 16 Dec 2026: all payroll data cleared
 
 HR accidentally imported **November 2026** salaries under **December 2026**. On the owner's instruction ("no payrolls for now"), every payroll record was removed from production. No code changed.

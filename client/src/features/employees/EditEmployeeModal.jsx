@@ -7,9 +7,8 @@ import { Avatar } from '../../components/Avatar.jsx';
 import * as employeeService from '../../services/employeeService.js';
 import { useToast } from '../../hooks/useToast.js';
 import { getErrorMessage } from '../../services/apiClient.js';
+import { prepareProfilePhoto } from '../../utils/profilePhoto.js';
 
-const PROFILE_PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const MAX_PROFILE_PICTURE_BYTES = 2 * 1024 * 1024;
 
 export function EditEmployeeModal({ open, onClose, employee, departments, onUpdated }) {
   const toast = useToast();
@@ -80,22 +79,19 @@ export function EditEmployeeModal({ open, onClose, employee, departments, onUpda
 
   const handleChange = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
-  const handlePhotoChange = (e) => {
+  const handlePhotoChange = async (e) => {
     const selected = e.target.files?.[0];
     e.target.value = '';
     if (!selected) return;
-
-    if (!PROFILE_PICTURE_TYPES.includes(selected.type)) {
-      setError('Profile picture must be a JPG, PNG, or WEBP image.');
-      return;
+    // Decoded, scaled down and re-encoded in the browser (phone photos exceed the 2 MB limit).
+    try {
+      const prepared = await prepareProfilePhoto(selected);
+      setError('');
+      setPhotoFile(prepared);
+      setPhotoPreview(URL.createObjectURL(prepared));
+    } catch (err) {
+      setError(err.message);
     }
-    if (selected.size > MAX_PROFILE_PICTURE_BYTES) {
-      setError('Profile picture must be 2MB or smaller.');
-      return;
-    }
-    setError('');
-    setPhotoFile(selected);
-    setPhotoPreview(URL.createObjectURL(selected));
   };
 
   const removeSelectedPhoto = () => {
