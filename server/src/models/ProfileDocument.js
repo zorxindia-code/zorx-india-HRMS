@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { DOCUMENT_TYPE } from '../utils/constants.js';
+import { DOCUMENT_TYPE, PERSONAL_DOCUMENT_CATEGORY } from '../utils/constants.js';
 
 const profileDocumentSchema = new mongoose.Schema(
   {
@@ -18,6 +18,14 @@ const profileDocumentSchema = new mongoose.Schema(
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     reviewedAt: { type: Date },
     rejectionReason: { type: String, default: '' },
+    // Personal documents added by HR (all optional, so older records are unchanged).
+    category: { type: String, enum: Object.keys(PERSONAL_DOCUMENT_CATEGORY) },
+    title: { type: String, trim: true, maxlength: 120 },
+    issueDate: { type: Date },
+    expiryDate: { type: Date },
+    remarks: { type: String, trim: true, maxlength: 500 },
+    // Size of the file HR selected, when the stored file is an optimised copy of it.
+    originalSizeBytes: { type: Number },
     // PAYSLIP only: the pay month as 'YYYY-MM'.
     payslipPeriod: { type: String, default: null },
   },

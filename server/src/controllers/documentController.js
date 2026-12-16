@@ -166,11 +166,6 @@ export const listMyDocuments = asyncHandler(async (req, res) => {
   sendSuccess(res, { data: documents });
 });
 
-export const listDocumentsForEmployee = asyncHandler(async (req, res) => {
-  const documents = await ProfileDocument.find({ employeeId: req.params.employeeId, ...NOT_PAYSLIP }).sort({ createdAt: -1 });
-  sendSuccess(res, { data: documents });
-});
-
 export const downloadDocument = asyncHandler(async (req, res) => {
   const document = await ProfileDocument.findById(req.params.id);
   if (!document) throw ApiError.notFound('Document not found.');
