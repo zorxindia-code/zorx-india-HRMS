@@ -97,6 +97,23 @@ His check-in and overtime rules are unchanged.
 
 Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
 
+## Production data change, 16 Dec 2026: all payroll data cleared
+
+HR accidentally imported **November 2026** salaries under **December 2026**. On the owner's instruction ("no payrolls for now"), every payroll record was removed from production. No code changed.
+
+- **Removed (all period 2026-12):**
+  - 13 payroll records: 12 drafts and 1 published.
+  - 2 Excel imports: `payrolfrmat.xlsx` and `PAYROL STATEMENT-NOV26.xlsx`.
+  - 2 payslips, including Mohammed Ihsan's December test payslip, together with their 2 GridFS PDFs.
+  - 2 `PAYSLIP_PUBLISHED` notifications.
+- **Result:** payroll entries, payroll imports, payslips, GridFS files and those notifications all count **0**.
+- **Untouched:** employees, attendance, leave and salary settings.
+- **Audit:** one `PAYROLL_DATA_CLEARED` audit entry.
+- **Backup:** `~/Documents/zorx-backups/payroll-cleanup-20261216/` on the owner's Mac. It holds EJSON of every removed document, including the PDF chunks, so it can be fully restored.
+- **Next step for HR:** re-import the November Excel with **November 2026** selected.
+  - Format BANK ACC as Text in Excel.
+  - Shamila's row will show as Excluded, because she is inactive.
+
 ## Deployed 14 Dec 2026 (night): `main` 704d74f
 
 - **Employee eligibility rule:** `fix/employee-eligibility`, merged and live.
@@ -109,7 +126,7 @@ Employees Management still lists inactive employees (All / Active / Inactive) wi
   - HR to fill in department, contact details, salary and bank details.
 - **Owner decisions pending:**
   - Mohammed Ajmal M is still active. Keep him active?
-  - Delete Mohammed Ihsan's December 2026 test payslip?
+  - ~~Delete Mohammed Ihsan's December 2026 test payslip?~~ Done 16 Dec (all payroll cleared).
   - Give Nidal onsite work?
 - **Super Admin:** turn on the attendance rules (effective 2026-12-15).
 - **HR:** add Shijin P's 17:20 check-out time.
