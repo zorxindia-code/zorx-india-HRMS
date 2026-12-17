@@ -6,6 +6,7 @@ import { Input, Select } from '../../components/Input.jsx';
 import { Button } from '../../components/Button.jsx';
 import { Modal } from '../../components/Modal.jsx';
 import * as payrollService from '../../services/payrollService.js';
+import { MySignatureButton, SignatureConsent, useMySignature } from './MySignature.jsx';
 import * as documentService from '../../services/documentService.js';
 import { getErrorMessage } from '../../services/apiClient.js';
 import { useToast } from '../../hooks/useToast.js';
@@ -139,7 +140,9 @@ export function PayrollPanel() {
           <div className="min-w-[120px]">
             <span className={`inline-block rounded border px-1.5 py-0.5 text-[11px] font-bold ${cls}`}>{label}</span>
             {r.entry.reviewState === 'FAILED' && <p className="text-[11px] text-red-700 mt-0.5">{r.entry.lastPublishError}</p>}
-            {r.entry.review?.reviewedByName && ['REVIEWED', 'READY_TO_PUBLISH'].includes(r.entry.reviewState) && <p className="text-[11px] text-slate-500 mt-0.5">by {r.entry.review.reviewedByName}</p>}
+            {r.entry.review?.reviewedByName && ['REVIEWED', 'READY_TO_PUBLISH'].includes(r.entry.reviewState) && (
+              <p className="text-[11px] text-slate-500 mt-0.5">by {r.entry.review.reviewedByName}{r.entry.review.signature?.applied ? ' · signed' : ''}</p>
+            )}
           </div>
         );
       },
@@ -177,6 +180,7 @@ export function PayrollPanel() {
         <Button variant="outline" icon={FilePlus2} loading={busy === 'prepare-all'} onClick={() => act('prepare-all', () => payrollService.preparePayroll(period), (res) => res.message).then(load)}>
           Prepare manual drafts
         </Button>
+        <MySignatureButton />
       </div>
       <PayrollImportCard period={period} onImported={load} />
 
@@ -318,13 +322,15 @@ function DraftEditor({ row, onClose, onSaved }) {
   const a = entry.attendance || {};
 
   const [confirmed, setConfirmed] = useState(false);
+  const [sign, setSign] = useState(false);
+  const { signature } = useMySignature();
   // Save the draft; with `review`, also mark exactly the saved version as reviewed.
   const save = async (review = false) => {
     setSaving(true);
     try {
       const clean = (ls) => ls.filter((l) => l.label.trim() || l.amount).map((l) => ({ label: l.label.trim(), amount: Number(l.amount) || 0 }));
       const s = await payrollService.saveDraft(e._id, { version: entry.version, earnings: clean(earnings), deductions: clean(deductions), payableDays: payableDays === '' ? null : Number(payableDays), paymentStatus, paymentDate: paymentDate || null, notes });
-      if (review) await payrollService.reviewEntry(s._id, { version: s.version });
+      if (review) await payrollService.reviewEntry(s._id, { version: s.version, applySignature: Boolean(signature) && confirmed && sign });
       toast.success(review ? 'Saved and marked as reviewed.' : 'Draft saved. It needs review before publishing.');
       onSaved();
     } catch (err) {
@@ -385,6 +391,7 @@ function DraftEditor({ row, onClose, onSaved }) {
         <input type="checkbox" className="mt-0.5" checked={confirmed} onChange={(ev) => setConfirmed(ev.target.checked)} />
         <span>I have verified the employee mapping, attendance details and salary information.</span>
       </label>
+      <SignatureConsent signature={signature} verified={confirmed} checked={sign} onChange={setSign} />
     </Modal>
   );
 }

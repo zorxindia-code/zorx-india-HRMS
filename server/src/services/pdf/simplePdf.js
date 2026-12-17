@@ -1,5 +1,6 @@
 // Minimal single-page PDF writer (no dependency): standard Helvetica fonts (selectable
-// text), lines, filled rectangles and one JPEG image; the page content is deflated.
+// text), lines, filled rectangles, one JPEG image (the logo) and optional transparent
+// RGB images (a signature, with an alpha soft mask); the page content is deflated.
 // Enough for a compact, digitally generated payslip (typically tens of KB).
 import zlib from 'node:zlib';
 
@@ -58,6 +59,7 @@ export class PdfPage {
     this.height = height;
     this.ops = [];
     this.image = null;
+    this.rgbaImages = [];
   }
 
   y(top) {
@@ -100,6 +102,18 @@ export class PdfPage {
     return h;
   }
 
+  /**
+   * A transparent image from pre-deflated RGB and alpha planes (8 bits each), drawn `w`
+   * points wide at (x, top). Returns the drawn height.
+   */
+  rgbaImage({ width, height, rgb, alpha }, x, top, w) {
+    const h = (w * height) / width;
+    const name = `Sg${this.rgbaImages.length + 1}`;
+    this.rgbaImages.push({ name, width, height, rgb, alpha });
+    this.ops.push(`q ${num(w)} 0 0 ${num(h)} ${num(x)} ${num(this.y(top + h))} cm /${name} Do Q`);
+    return h;
+  }
+
   /** The finished PDF file. */
   toBuffer({ title = 'Document', author = '' } = {}) {
     const content = zlib.deflateSync(Buffer.from(this.ops.join('\n'), 'latin1'), { level: 9 });
@@ -118,8 +132,14 @@ export class PdfPage {
       const { buf, width, height, components } = this.image;
       const cs = components === 1 ? '/DeviceGray' : components === 4 ? '/DeviceCMYK' : '/DeviceRGB';
       const im = add(Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace ${cs} /BitsPerComponent 8 /Filter /DCTDecode /Length ${buf.length} >>\nstream\n`), buf, Buffer.from('\nendstream')]));
-      xobject = ` /XObject << /Im1 ${im} 0 R >>`;
+      xobject += ` /Im1 ${im} 0 R`;
     }
+    for (const img of this.rgbaImages) {
+      const mask = add(Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${img.alpha.length} >>\nstream\n`), img.alpha, Buffer.from('\nendstream')]));
+      const im = add(Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /SMask ${mask} 0 R /Length ${img.rgb.length} >>\nstream\n`), img.rgb, Buffer.from('\nendstream')]));
+      xobject += ` /${img.name} ${im} 0 R`;
+    }
+    if (xobject) xobject = ` /XObject <<${xobject} >>`;
     const page = add(Buffer.from(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${num(this.width)} ${num(this.height)}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${xobject} >> /Contents ${contents} 0 R >>`));
     const info = add(Buffer.from(`<< /Title (${esc(title)}) /Author (${esc(author)}) /Producer (ZORX HRMS) >>`));
     objs[catalog - 1] = Buffer.from(`<< /Type /Catalog /Pages ${pages} 0 R >>`);

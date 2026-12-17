@@ -80,6 +80,10 @@ export function payslipView(entry, { companyName = 'ZORX INDIA', npLabel = NP_LA
       publishedBy: entry.publishedByName || '-',
       approvedAt: entry.publishedAt,
     },
+    // Only when the reviewer signed this exact version (see signatureService.signatureForPdf).
+    signature: entry.signature?.image
+      ? { image: entry.signature.image, name: entry.signature.name, title: entry.signature.title, approvedAt: entry.signature.approvedAt }
+      : null,
     notes: entry.notes || '',
   };
   if (entry.source === 'EXCEL' && entry.excel) {
@@ -268,9 +272,31 @@ export function renderPayslipView(v) {
   pg.text(fit(v.draft ? 'Draft for review only - not a payslip.' : 'Approved electronically in ZORX HRMS (not a digital signature).', aw - 18, 6.8, false), ax + 9, top + 19 + 4 * 14, { size: 6.8, color: MUTED });
   top += boxH + 10;
 
+  // Notes on the left; the reviewer's signature (if they signed) bottom-right.
+  const sig = v.signature;
+  const sigW = 200;
+  const lineW = sig ? W - sigW - 14 : W;
+  let notesTop = top;
   for (const line of [v.paymentLine, v.revisionNote, v.notes && `Note: ${v.notes}`].filter(Boolean)) {
-    pg.text(fit(line, W, 8.2, false), L, top, { size: 8.2, color: MUTED });
-    top += 12;
+    pg.text(fit(line, lineW, 8.2, false), L, notesTop, { size: 8.2, color: MUTED });
+    notesTop += 12;
+  }
+  if (sig) {
+    const sx = R - sigW;
+    const maxH = 62;
+    const imgW = Math.min(140, (maxH * sig.image.width) / sig.image.height);
+    const imgH = pg.rgbaImage(sig.image, R - 20 - imgW, top, imgW);
+    let y = top + imgH + 2;
+    pg.line(sx + 30, y, R, y, { color: '#94a3b8', width: 0.6 });
+    y += 5;
+    pg.text(fit(sig.name, sigW - 30, 9.5, true), R, y, { size: 9.5, bold: true, color: INK, align: 'right' });
+    y += 12;
+    pg.text(fit(`${sig.title}  |  Authorized Signatory`, sigW, 7.8, false), R, y, { size: 7.8, color: MUTED, align: 'right' });
+    y += 11;
+    pg.text(fit(`Verified & Approved  ${dateTimeIST(sig.approvedAt)}`, sigW, 7.6, true), R, y, { size: 7.6, bold: true, color: '#1b7f3b', align: 'right' });
+    top = Math.max(notesTop, y + 12);
+  } else {
+    top = notesTop;
   }
 
   // FOOTER (pinned)

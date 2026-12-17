@@ -5,6 +5,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { ApiError } from '../utils/ApiError.js';
 import * as payroll from '../services/payrollService.js';
+import * as signatures from '../services/signatureService.js';
 import { PayrollImport } from '../models/PayrollImport.js';
 import { payrollTemplate } from '../services/payrollImportService.js';
 
@@ -101,4 +102,28 @@ export const review = asyncHandler(async (req, res) => {
 export const remap = asyncHandler(async (req, res) => {
   if (!payroll.isObjectId(req.params.id)) throw ApiError.notFound('Payroll entry not found.');
   sendSuccess(res, { message: 'Employee mapping changed. Review the record again.', data: await payroll.remapEntry(req.params.id, req.body.employeeId, req.user) });
+});
+
+// ── The caller's OWN payslip signature (owner-only: there is no route to anyone else's) ──
+export const mySignature = asyncHandler(async (req, res) => {
+  sendSuccess(res, { data: await signatures.getOwnSignature(req.user) });
+});
+
+export const mySignatureImage = asyncHandler(async (req, res) => {
+  const png = await signatures.getOwnSignatureImage(req.user);
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Content-Disposition', 'inline; filename="signature.png"');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(png);
+});
+
+export const saveMySignature = asyncHandler(async (req, res) => {
+  if (!req.file) throw ApiError.badRequest('Choose a signature image (PNG with a transparent background).');
+  const data = await signatures.saveOwnSignature(req.user, req.file.buffer, { signatoryName: req.body?.signatoryName, signatoryTitle: req.body?.signatoryTitle });
+  sendSuccess(res, { message: 'Signature saved. It is added only to payslips you review and choose to sign.', data });
+});
+
+export const deleteMySignature = asyncHandler(async (req, res) => {
+  await signatures.deleteOwnSignature(req.user);
+  sendSuccess(res, { message: 'Signature removed. Payslips already published keep theirs.' });
 });
