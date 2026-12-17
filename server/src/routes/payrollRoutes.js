@@ -16,6 +16,13 @@ const excelUpload = (req, res, next) =>
     next(err.code === 'LIMIT_FILE_SIZE' ? ApiError.badRequest('The Excel file is larger than 2 MB.') : ApiError.badRequest(err.message || 'Could not read the uploaded file.'));
   });
 
+// The caller's own signature image: in memory only, one file, at most 1 MB.
+const signatureUpload = (req, res, next) =>
+  multer({ storage: multer.memoryStorage(), limits: { fileSize: 1024 * 1024, files: 1, fields: 4, fieldSize: 200 } }).single('file')(req, res, (err) => {
+    if (!err) return next();
+    next(err.code === 'LIMIT_FILE_SIZE' ? ApiError.badRequest('The signature image is larger than 1 MB.') : ApiError.badRequest('Could not read the uploaded file.'));
+  });
+
 // Payroll: Super Admin and HR (Admin) only. Confidential: never cached anywhere.
 const router = Router();
 router.use(requireAuth, requireRole(...BACK_OFFICE_ROLES), (req, res, next) => {
@@ -32,6 +39,11 @@ router.post('/prepare', blockVirtualUserWrite, validateBody(prepareSchema), c.pr
 router.post('/publish', blockVirtualUserWrite, validateBody(publishSchema), c.publish);
 router.patch('/:id', blockVirtualUserWrite, validateBody(updateDraftSchema), c.update);
 router.post('/:id/refresh-attendance', blockVirtualUserWrite, c.refreshAttendance);
+// Own signature only (bound to req.user): no id in the path, so nobody can reach another's.
+router.get('/signature/me', c.mySignature);
+router.get('/signature/me/image', c.mySignatureImage);
+router.put('/signature/me', blockVirtualUserWrite, signatureUpload, c.saveMySignature);
+router.delete('/signature/me', blockVirtualUserWrite, c.deleteMySignature);
 router.get('/:id/preview', c.preview);
 router.post('/:id/review', blockVirtualUserWrite, validateBody(reviewSchema), c.review);
 router.post('/:id/remap', blockVirtualUserWrite, validateBody(remapSchema), c.remap);

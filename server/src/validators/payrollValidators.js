@@ -30,5 +30,5 @@ export const publishSchema = z.object({ ids: z.array(ID).min(1).max(500), confir
 export const reviseSchema = z.object({ reason: z.string().trim().min(5, 'Give the reason for the correction.').max(200) });
 
 export const matchRowSchema = z.object({ employeeId: ID });
-export const reviewSchema = z.object({ version: z.number().int().min(1), confirm: z.literal(true, { errorMap: () => ({ message: 'Confirm that you have verified the employee mapping, attendance details and salary information.' }) }), adjustmentReason: z.string().max(300).optional() });
+export const reviewSchema = z.object({ version: z.number().int().min(1), confirm: z.literal(true, { errorMap: () => ({ message: 'Confirm that you have verified the employee mapping, attendance details and salary information.' }) }), adjustmentReason: z.string().max(300).optional(), applySignature: z.boolean().optional() });
 export const remapSchema = z.object({ employeeId: ID });

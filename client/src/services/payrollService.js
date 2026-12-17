@@ -74,9 +74,32 @@ export async function matchImportRow(importId, rowNumber, employeeId) {
   return data.data;
 }
 /** HR confirms this exact version (mapping, attendance, salary). adjustmentReason only for a totals mismatch. */
-export async function reviewEntry(id, { version, adjustmentReason }) {
-  const { data } = await apiClient.post(`/payroll/${id}/review`, { version, confirm: true, ...(adjustmentReason ? { adjustmentReason } : {}) });
+export async function reviewEntry(id, { version, adjustmentReason, applySignature = false }) {
+  const { data } = await apiClient.post(`/payroll/${id}/review`, { version, confirm: true, applySignature: applySignature === true, ...(adjustmentReason ? { adjustmentReason } : {}) });
   return data.data;
+}
+
+// The signed-in user's OWN payslip signature (the server has no route to anyone else's).
+export async function getMySignature() {
+  const { data } = await apiClient.get('/payroll/signature/me');
+  return data.data;
+}
+/** Object URL of the caller's own signature, for their own preview; revoke it when done. Never cached. */
+export async function mySignatureImageUrl() {
+  const { data } = await apiClient.get('/payroll/signature/me/image', { responseType: 'blob' });
+  return URL.createObjectURL(data);
+}
+export async function saveMySignature(file, { signatoryName, signatoryTitle }) {
+  const form = new FormData();
+  form.append('signatoryName', signatoryName || '');
+  form.append('signatoryTitle', signatoryTitle || '');
+  form.append('file', file);
+  const { data } = await apiClient.put('/payroll/signature/me', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+  return data;
+}
+export async function deleteMySignature() {
+  const { data } = await apiClient.delete('/payroll/signature/me');
+  return data;
 }
 export async function remapEntry(id, employeeId) {
   const { data } = await apiClient.post(`/payroll/${id}/remap`, { employeeId });

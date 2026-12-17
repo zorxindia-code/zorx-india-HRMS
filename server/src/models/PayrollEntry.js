@@ -41,6 +41,10 @@ const revisionSchema = new mongoose.Schema(
     publishedByName: String,
     reviewedByName: String,
     reviewedAt: Date,
+    // The reviewer signed this revision with their own stored signature (name/title as printed).
+    signedByName: String,
+    signedByTitle: String,
+    signedAt: Date,
     adjustmentReason: String,
     netPaise: Number,
     grossPaise: Number,
@@ -104,6 +108,16 @@ const payrollEntrySchema = new mongoose.Schema(
       reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
       reviewedByName: { type: String, default: '' },
       reviewedAt: { type: Date, default: null },
+      // The reviewer chose to sign THIS version with their own signature (StaffSignature of
+      // reviewedBy). Cleared with the rest of the review by any edit (resetReview).
+      signature: {
+        applied: { type: Boolean, default: false },
+        signatureId: { type: mongoose.Schema.Types.ObjectId, ref: 'StaffSignature', default: null },
+        signatureVersion: { type: Number, default: null },
+        name: { type: String, default: '' },
+        title: { type: String, default: '' },
+        signedAt: { type: Date, default: null },
+      },
     },
     // An approved, audited exception for a totals mismatch (reason required).
     adjustment: {

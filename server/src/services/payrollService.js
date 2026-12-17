@@ -18,6 +18,7 @@ import { parsePayrollWorkbook, matchEmployees, markDuplicates, validateValues, m
 import { PayrollImport } from '../models/PayrollImport.js';
 import { renderPayslipPdf, periodLabel } from './pdf/payslipPdf.js';
 import { recordAudit } from './auditService.js';
+import { signatureForReview, signatureForPdf } from './signatureService.js';
 import { notify } from './notificationService.js';
 import { ApiError } from '../utils/ApiError.js';
 import { DOCUMENT_TYPE, LEAVE_STATUS, NOTIFICATION_TYPE } from '../utils/constants.js';
@@ -162,7 +163,7 @@ export async function updateDraft(id, body, actor) {
 /** A save makes a new version and clears any review/adjustment of the previous one. */
 function resetReview(entry) {
   entry.version = (entry.version || 0) + (entry.isNew ? 0 : 1);
-  entry.review = { status: 'PENDING', reviewedVersion: null, reviewedBy: null, reviewedByName: '', reviewedAt: null };
+  entry.review = { status: 'PENDING', reviewedVersion: null, reviewedBy: null, reviewedByName: '', reviewedAt: null, signature: { applied: false, signatureId: null, signatureVersion: null, name: '', title: '', signedAt: null } };
   entry.adjustment = { reason: '', approvedBy: null, approvedByName: '', approvedAt: null, version: null };
   entry.lastPublishError = '';
 }
@@ -193,7 +194,7 @@ export const isPublishable = (e) => ['REVIEWED', 'READY_TO_PUBLISH', 'FAILED'].i
  * explicit confirmation, no blocking errors — or, for a totals mismatch only, an
  * adjustment reason, which is recorded and audited.
  */
-export async function markReviewed(id, { version, confirm, adjustmentReason }, actor) {
+export async function markReviewed(id, { version, confirm, adjustmentReason, applySignature = false }, actor) {
   if (confirm !== true) throw ApiError.badRequest('Confirm that you have verified the employee mapping, attendance details and salary information.');
   const entry = await PayrollEntry.findById(id);
   if (!entry) throw ApiError.notFound('Payroll entry not found.');
@@ -203,7 +204,15 @@ export async function markReviewed(id, { version, confirm, adjustmentReason }, a
   const errors = (entry.issues || []).filter((i) => i.level === 'error');
   const mismatches = errors.filter((i) => i.code === 'CONSISTENCY');
   if (errors.length > mismatches.length) throw ApiError.badRequest(`Fix ${errors.length - mismatches.length} error(s) first: ${errors.find((i) => i.code !== 'CONSISTENCY').message}`);
-  const set = { 'review.status': 'REVIEWED', 'review.reviewedVersion': version, 'review.reviewedBy': actor._id, 'review.reviewedByName': name, 'review.reviewedAt': new Date(), lastPublishError: '' };
+  const reviewedAt = new Date();
+  const set = { 'review.status': 'REVIEWED', 'review.reviewedVersion': version, 'review.reviewedBy': actor._id, 'review.reviewedByName': name, 'review.reviewedAt': reviewedAt, lastPublishError: '' };
+  // Signing is a separate, explicit choice of the reviewer, with their OWN stored signature only.
+  if (applySignature === true) {
+    const sig = await signatureForReview(actor);
+    set['review.signature'] = { applied: true, signatureId: sig._id, signatureVersion: sig.version, name: sig.signatoryName, title: sig.signatoryTitle, signedAt: reviewedAt };
+  } else {
+    set['review.signature'] = { applied: false, signatureId: null, signatureVersion: null, name: '', title: '', signedAt: null };
+  }
   if (mismatches.length) {
     const reason = String(adjustmentReason || '').trim();
     if (reason.length < 10) throw ApiError.badRequest(`The totals do not add up (${mismatches[0].message}). Correct them, or approve them as an adjustment with a reason (at least 10 characters).`);
@@ -216,7 +225,7 @@ export async function markReviewed(id, { version, confirm, adjustmentReason }, a
     action: mismatches.length ? 'PAYROLL_ADJUSTMENT_APPROVED' : 'PAYROLL_REVIEWED',
     targetType: 'PayrollEntry',
     targetId: updated._id,
-    description: `Reviewed payroll ${updated.period} (version ${version})${mismatches.length ? `; approved totals adjustment: ${set['adjustment.reason']}` : ''}`,
+    description: `Reviewed payroll ${updated.period} (version ${version})${applySignature === true ? `, signed as ${set['review.signature'].name} (${set['review.signature'].title})` : ''}${mismatches.length ? `; approved totals adjustment: ${set['adjustment.reason']}` : ''}`,
   });
   return updated;
 }
@@ -300,7 +309,9 @@ export async function previewPdf(id, actor) {
   if (entry.status !== 'DRAFT') throw ApiError.conflict('Open the published payslip instead.');
   const p = await printable(entry, { publishedAt: new Date(), publisher: actor.email });
   const reviewed = entry.review?.status === 'REVIEWED' && entry.review.reviewedVersion === entry.version;
-  const data = { ...p.data, publishedByName: 'Not published (draft)', preparedByName: entry.preparedByName || '-', reviewedByName: reviewed ? entry.review.reviewedByName : 'Pending review', publishedAt: null };
+  const sig = reviewed ? await signatureForPdf(entry.review) : { ok: true, image: null };
+  const signature = sig.ok && sig.image ? { image: sig.image, name: entry.review.signature.name, title: entry.review.signature.title, approvedAt: entry.review.signature.signedAt } : null;
+  const data = { ...p.data, publishedByName: 'Not published (draft)', preparedByName: entry.preparedByName || '-', reviewedByName: reviewed ? entry.review.reviewedByName : 'Pending review', publishedAt: null, signature };
   return { buffer: renderPayslipPdf(data, { companyName: p.office.officeName || 'ZORX INDIA', draft: true }), name: `${p.data.reference}-DRAFT-v${entry.version}.pdf` };
 }
 
@@ -348,7 +359,12 @@ export async function publishEntries(ids, actor) {
       await assertEligibleEmployee(claimed.employeeId); // never publish to an administrative or inactive account
       const publishedAt = new Date();
       const p = await printable(claimed, { publishedAt, publisher: publisherName });
-      const pdf = renderPayslipPdf({ ...p.data, publishedByName: publisherName, preparedByName: claimed.preparedByName || publisherName, reviewedByName: claimed.review?.reviewedByName || '' }, { companyName: p.office.officeName || 'ZORX INDIA' });
+      // The reviewer's signature, only if they signed this exact version and it is unchanged since.
+      const sig = await signatureForPdf(claimed.review);
+      if (!sig.ok) throw ApiError.conflict(sig.reason);
+      const rs = claimed.review?.signature;
+      const signature = sig.image ? { image: sig.image, name: rs.name, title: rs.title, approvedAt: rs.signedAt } : null;
+      const pdf = renderPayslipPdf({ ...p.data, publishedByName: publisherName, preparedByName: claimed.preparedByName || publisherName, reviewedByName: claimed.review?.reviewedByName || '', signature }, { companyName: p.office.officeName || 'ZORX INDIA' });
       stored = await storeDocumentFile({ buffer: pdf, mimetype: 'application/pdf', size: pdf.length, originalname: `${p.data.reference}.pdf` });
 
       const key = { employeeId: claimed.employeeId, documentType: DOCUMENT_TYPE.PAYSLIP, payslipPeriod: claimed.period };
@@ -361,7 +377,7 @@ export async function publishEntries(ids, actor) {
         { _id: claimed._id, status: 'PUBLISHING', publishingAt: claimed.publishingAt },
         {
           $set: { status: 'PUBLISHED', publishingAt: null, reference: p.data.reference, employeeSnapshot: p.data.employeeSnapshot, publishedBy: actor._id, publishedByName: publisherName, publishedAt, payslipDocumentId: doc._id },
-          $push: { revisions: { revision: claimed.revision, publishedAt, publishedBy: actor._id, publishedByName: publisherName, netPaise: claimed.netPaise, grossPaise: claimed.grossPaise, reference: p.data.reference, fileId: stored.storedFileName, previousFileId: previous?.storedFileName || null, reason: claimed.revisionReason || '', reviewedByName: claimed.review?.reviewedByName || '', reviewedAt: claimed.review?.reviewedAt || null, adjustmentReason: adjustmentApplies(claimed) ? claimed.adjustment.reason : '' } },
+          $push: { revisions: { revision: claimed.revision, publishedAt, publishedBy: actor._id, publishedByName: publisherName, netPaise: claimed.netPaise, grossPaise: claimed.grossPaise, reference: p.data.reference, fileId: stored.storedFileName, previousFileId: previous?.storedFileName || null, reason: claimed.revisionReason || '', reviewedByName: claimed.review?.reviewedByName || '', reviewedAt: claimed.review?.reviewedAt || null, signedByName: signature ? rs.name : '', signedByTitle: signature ? rs.title : '', signedAt: signature ? rs.signedAt : null, adjustmentReason: adjustmentApplies(claimed) ? claimed.adjustment.reason : '' } },
         },
         { new: true }
       );
@@ -393,7 +409,7 @@ export async function publishEntries(ids, actor) {
 
 /** Re-opens a PUBLISHED entry as a new DRAFT revision (audited). The employee keeps seeing the published payslip until the revision is published. */
 export async function startRevision(id, reason, actor) {
-  const entry = await PayrollEntry.findOneAndUpdate({ _id: id, status: 'PUBLISHED' }, { $set: { status: 'DRAFT', revisionReason: reason, 'review.status': 'PENDING', 'review.reviewedVersion': null, 'adjustment.reason': '', 'adjustment.version': null }, $inc: { revision: 1, version: 1 } }, { new: true });
+  const entry = await PayrollEntry.findOneAndUpdate({ _id: id, status: 'PUBLISHED' }, { $set: { status: 'DRAFT', revisionReason: reason, 'review.status': 'PENDING', 'review.reviewedVersion': null, 'review.signature.applied': false, 'review.signature.signatureId': null, 'review.signature.signatureVersion': null, 'adjustment.reason': '', 'adjustment.version': null }, $inc: { revision: 1, version: 1 } }, { new: true });
   if (!entry) throw ApiError.conflict('Only a published payslip can be revised.');
   await recordAudit({ actorId: actor._id, action: 'PAYROLL_REVISION_STARTED', targetType: 'PayrollEntry', targetId: entry._id, description: `Revision ${entry.revision} started for ${entry.period}: ${reason}` });
   return entry;

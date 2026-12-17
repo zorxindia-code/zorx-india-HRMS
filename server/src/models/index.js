@@ -19,3 +19,4 @@ export { WorkFromHome } from './WorkFromHome.js';
 export { Holiday } from './Holiday.js';
 export { AuthSession } from './AuthSession.js';
 export { ProfilePhoto } from './ProfilePhoto.js';
+export { StaffSignature } from './StaffSignature.js';

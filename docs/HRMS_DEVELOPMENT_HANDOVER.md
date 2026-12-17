@@ -97,7 +97,19 @@ His check-in and overtime rules are unchanged.
 
 Employees Management still lists inactive employees (All / Active / Inactive) with a Resigned badge, and never lists admins. Deactivation accepts an optional reason (`RESIGNED`, `TERMINATED` or `OTHER`), which is cleared on reactivation.
 
-## Christmas & New Year theme, 16 Dec 2026: branch `feature/seasonal-themes` (not deployed)
+## HR signature on payslips, 17 Dec 2026: branch `feature/hr-signature` (not deployed)
+
+A reviewer's OWN handwritten signature, added only to payslips that this same person reviews and explicitly chooses to sign.
+
+- **Storage:** collection `staffsignatures` (model `StaffSignature`), one per login account (unique index `one_signature_per_user`): transparent PNG ≤ 150 KB, name and designation printed under it, `version` bumped on replacement. Counts against the 400 MB storage guard. Not in Git, not in the frontend bundle, no public URL.
+- **Owner-only API** (`/api/payroll/signature/me`, back office only; there is no route to anyone else's): `GET` details, `GET /image` (own preview, `no-store`), `PUT` multipart upload (PNG/WebP with transparency only, 1 MB max), `DELETE`. Audit actions `SIGNATURE_UPLOADED`, `SIGNATURE_REPLACED`, `SIGNATURE_REMOVED`.
+- **Review:** `POST /payroll/:id/review` takes `applySignature: true` (UI: a separate tick box under the verification tick box, never pre-ticked, enabled only after verifying). Stores `review.signature` (signature id + version, name, title, time). Any edit, re-map or correction resets the review and the signature. Another admin can never apply someone else's signature.
+- **Publish:** embeds the reviewer's signature (bottom-right: signature, name, "<title> | Authorized Signatory", "Verified & Approved <review time IST>"). If the reviewer replaced or removed their signature after reviewing, publishing that record is refused until it is reviewed again. Published PDFs keep their embedded signature; revisions record `signedByName`, `signedByTitle`, `signedAt`. The approval box still says "not a digital signature".
+- **PDF:** `simplePdf.js` gained transparent images (RGB + alpha soft mask). One A4 page with the maximum 10+10 lines; about 30–50 KB with a signature.
+- **Safna's signature:** prepared from her photo (paper removed, blue ink kept, cropped, 229 × 271 px, 38 KB) and kept only at `~/Documents/zorx-backups/signatures/safna-hr-signature.png` on the developer machine (owner-only permissions). NOT uploaded to production: Safna uploads it herself from her account (Payroll & Payslips → "Add my signature"), which is her authorization.
+- **Tests:** `server/tests/hrSignature.test.js` 9/9; full server suite 851/851; client 181/181, lint clean, build OK; browser `e2e/signature.mjs` 4/4 and `e2e/excel-payroll.mjs` 7/7 (synthetic drawn signature only).
+
+## Christmas & New Year theme, 16 Dec 2026: branch `feature/seasonal-themes` (deployed 16 Dec, `main` 4136aee)
 
 Frontend only (no backend, database or API change). Temporary; switches itself on and off by date.
 

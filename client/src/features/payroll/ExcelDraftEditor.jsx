@@ -10,6 +10,7 @@ import { payslipPeriodLabel } from '../payslips/payslipFormat.js';
 import { useEmployeeOptions } from '../reports/useEmployeeOptions.js';
 import { formatPaise, NP_LABEL, REVIEW } from './payrollFormat.js';
 import { IssueList } from './IssueList.jsx';
+import { SignatureConsent, useMySignature } from './MySignature.jsx';
 
 const MONEY = [
   ['basic', 'Basic salary (reference)'],
@@ -49,6 +50,8 @@ export function ExcelDraftEditor({ row, onClose, onSaved }) {
   const consistent = (v) => paise(v.punchingFine) + paise(v.otherFine) === paise(v.totalDeduction) && paise(v.gross) + paise(v.otAllowance) - paise(v.totalDeduction) === paise(v.net);
   const [auto, setAuto] = useState(() => consistent(fromEntry(row.entry.excel)));
   const [confirmed, setConfirmed] = useState(false);
+  const [sign, setSign] = useState(false);
+  const { signature } = useMySignature();
   const [adjustment, setAdjustment] = useState('');
   const [busy, setBusy] = useState('');
   const [employeeId, setEmployeeId] = useState(String(row.entry.employeeId));
@@ -104,7 +107,7 @@ export function ExcelDraftEditor({ row, onClose, onSaved }) {
   });
   const saveAndReview = () => run('review', async () => {
     const s = await persist();
-    await payrollService.reviewEntry(s._id, { version: s.version, adjustmentReason: mismatch ? adjustment.trim() : undefined });
+    await payrollService.reviewEntry(s._id, { version: s.version, adjustmentReason: mismatch ? adjustment.trim() : undefined, applySignature: Boolean(signature) && confirmed && sign });
     toast.success('Saved and marked as reviewed.');
     onSaved();
   });
@@ -187,6 +190,7 @@ export function ExcelDraftEditor({ row, onClose, onSaved }) {
         <input type="checkbox" className="mt-0.5" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
         <span>I have verified the employee mapping, attendance details and salary information.</span>
       </label>
+      <SignatureConsent signature={signature} verified={confirmed} checked={sign} onChange={setSign} />
     </Modal>
   );
 }
